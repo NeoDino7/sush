@@ -1,0 +1,41 @@
+Status: active
+
+To                         Action      From
+--                         ------      ----
+53                         ALLOW       1.1.1.1                    # sush: allow in from 1.1.1.1 port 53
+8000:8100/udp              ALLOW       Anywhere                   # x
+Anywhere/tcp               REJECT      Anywhere/tcp               # sush: reject in proto tcp
+23                         DENY        Anywhere                   # sush: deny in port 23
+80                         ALLOW       Anywhere                  
+22/tcp                     ALLOW       Anywhere                  
+Anywhere                   ALLOW       1.2.3.4                   
+53,80/udp                  ALLOW       Anywhere                  
+OpenSSH                    ALLOW       Anywhere                  
+2222/tcp                   LIMIT       Anywhere                  
+25/tcp on eth0             ALLOW       Anywhere                  
+22/tcp                     ALLOW       10.0.0.0/8                
+3000:3010/tcp              ALLOW       Anywhere                  
+Anywhere                   ALLOW       5.5.5.5                    (log)
+4444/tcp                   ALLOW       Anywhere                   # my note
+8000:8100/udp (v6)         ALLOW       Anywhere (v6)              # x
+Anywhere/tcp (v6)          REJECT      Anywhere/tcp (v6)          # sush: reject in proto tcp
+22/tcp                     ALLOW       2001:db8::/32              # v6
+23 (v6)                    DENY        Anywhere (v6)              # sush: deny in port 23
+80 (v6)                    ALLOW       Anywhere (v6)             
+22/tcp (v6)                ALLOW       Anywhere (v6)             
+53,80/udp (v6)             ALLOW       Anywhere (v6)             
+OpenSSH (v6)               ALLOW       Anywhere (v6)             
+2222/tcp (v6)              LIMIT       Anywhere (v6)             
+25/tcp (v6) on eth0        ALLOW       Anywhere (v6)             
+3000:3010/tcp (v6)         ALLOW       Anywhere (v6)             
+4444/tcp (v6)              ALLOW       Anywhere (v6)              # my note
+
+10.0.0.0/8 80,443/tcp      DENY OUT    Anywhere                   # sush: deny out to 10.0.0.0/8 port 80,443 proto tcp
+10.0.0.0/8 25,587/tcp      DENY OUT    Anywhere                   # sush: deny out to 10.0.0.0/8 port 25,587
+10.0.0.0/8 25,587/udp      DENY OUT    Anywhere                   # sush: deny out to 10.0.0.0/8 port 25,587
+25                         DENY OUT    Anywhere                  
+25 (v6)                    DENY OUT    Anywhere (v6)             
+
+Anywhere on eth1           ALLOW FWD   Anywhere on eth0          
+Anywhere (v6) on eth1      ALLOW FWD   Anywhere (v6) on eth0     
+

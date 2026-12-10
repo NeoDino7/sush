@@ -1,0 +1,12 @@
+# allow in from 1.1.1.1 port 53
+ufw allow in from 1.1.1.1 to any port 53 comment 'sush: allow in from 1.1.1.1 port 53'
+# deny out to 10.0.0.0/8 port 80,443
+ufw deny out proto tcp from any to 10.0.0.0/8 port 80,443 comment 'sush: deny out to 10.0.0.0/8 port 80,443'
+ufw deny out proto udp from any to 10.0.0.0/8 port 80,443 comment 'sush: deny out to 10.0.0.0/8 port 80,443'
+# reject in proto tcp
+ufw reject in proto tcp from any to any comment 'sush: reject in proto tcp'
+# allow in port 8000-8100
+ufw allow in proto tcp from any to any port 8000:8100 comment 'sush: allow in port 8000-8100'
+ufw allow in proto udp from any to any port 8000:8100 comment 'sush: allow in port 8000-8100'
+# deny in from 2001:db8::/32 port 22 proto tcp
+ufw deny in proto tcp from 2001:db8::/32 to any port 22 comment 'sush: deny in from 2001:db8::/32 port 22 proto tcp'

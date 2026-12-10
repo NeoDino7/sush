@@ -30,6 +30,7 @@ var validRules = []struct {
 	{"allow from any to any", "allow in", nil, AnyFamily},
 	{"deny outgoing to 192.0.2.0/24 proto any", "deny out to 192.0.2.0/24", nil, IPv4},
 	{"allow port 22 from 203.0.113.7 proto tcp in", "allow in from 203.0.113.7 port 22 proto tcp", []string{"tcp"}, IPv4},
+	{"allow port 443,8000-8100,80,443", "allow in port 80,443,8000-8100", []string{"tcp", "udp"}, AnyFamily},
 }
 
 func TestParseRule(t *testing.T) {

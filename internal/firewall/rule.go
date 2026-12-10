@@ -220,7 +220,6 @@ func parsePort(s string) (uint16, error) {
 
 func parsePorts(s string) ([]PortRange, error) {
 	var out []PortRange
-	entries := 0
 	for _, part := range strings.Split(s, ",") {
 		lo, hi, isRange := strings.Cut(part, "-")
 		if !isRange {
@@ -239,13 +238,30 @@ func parsePorts(s string) ([]PortRange, error) {
 				return nil, fmt.Errorf("bad port range %q: start is above end", part)
 			}
 		}
-		if a == b {
+		out = append(out, PortRange{a, b})
+	}
+	// Canonical order: sorted, exact duplicates dropped, so every backend
+	// (and firewalld's unordered listings) agrees on one form.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Lo != out[j].Lo {
+			return out[i].Lo < out[j].Lo
+		}
+		return out[i].Hi < out[j].Hi
+	})
+	entries := 0
+	uniq := out[:0]
+	for _, p := range out {
+		if n := len(uniq); n > 0 && p == uniq[n-1] {
+			continue
+		}
+		uniq = append(uniq, p)
+		if p.Lo == p.Hi {
 			entries++
 		} else {
 			entries += 2
 		}
-		out = append(out, PortRange{a, b})
 	}
+	out = uniq
 	if entries > MaxPortEntries {
 		return nil, fmt.Errorf("too many ports: at most %d entries, a range counts as 2", MaxPortEntries)
 	}

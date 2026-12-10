@@ -1,0 +1,22 @@
+Added user rules (see 'ufw status' for running firewall):
+ufw allow from 1.1.1.1 to any port 53 comment 'sush: allow in from 1.1.1.1 port 53'
+ufw deny out to 10.0.0.0/8 port 80,443 proto tcp comment 'sush: deny out to 10.0.0.0/8 port 80,443 proto tcp'
+ufw allow 8000:8100/udp comment 'x'
+ufw reject to any proto tcp comment 'sush: reject in proto tcp'
+ufw deny out to 10.0.0.0/8 port 25,587 proto tcp comment 'sush: deny out to 10.0.0.0/8 port 25,587'
+ufw deny out to 10.0.0.0/8 port 25,587 proto udp comment 'sush: deny out to 10.0.0.0/8 port 25,587'
+ufw deny 23 comment 'sush: deny in port 23'
+ufw allow 80
+ufw allow 22/tcp
+ufw allow from 1.2.3.4
+ufw allow 53,80/udp
+ufw allow OpenSSH
+ufw limit 2222/tcp
+ufw allow in on eth0 to any port 25 proto tcp
+ufw deny out 25
+ufw allow from 10.0.0.0/8 to any port 22 proto tcp
+ufw allow 3000:3010/tcp
+ufw allow log from 5.5.5.5
+ufw route allow in on eth0 out on eth1
+ufw allow 4444/tcp comment 'my note'
+ufw allow from 2001:db8::/32 to any port 22 proto tcp comment 'v6'
