@@ -3,7 +3,12 @@ add table inet sush
 add chain inet sush sush_in
 add rule inet sush sush_in ct state established,related accept comment "sush-base"
 add rule inet sush sush_in iif lo accept comment "sush-base"
-add rule inet sush sush_in meta l4proto { icmp, ipv6-icmp } accept comment "sush-base"
+add rule inet sush sush_in icmp type { destination-unreachable, time-exceeded, parameter-problem, echo-request } accept comment "sush-base"
+add rule inet sush sush_in icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request } accept comment "sush-base"
+add rule inet sush sush_in ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept comment "sush-base"
+add rule inet sush sush_in ip6 saddr fe80::/10 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, mld2-listener-report } accept comment "sush-base"
+add rule inet sush sush_in udp sport 67 udp dport 68 accept comment "sush-base"
+add rule inet sush sush_in ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept comment "sush-base"
 add chain inet sush input { type filter hook input priority 10; policy accept; }
 add rule inet sush input jump sush_in
 add rule inet sush sush_in ip saddr 1.1.1.1 meta l4proto { tcp, udp } th dport 53 accept comment "sush: allow in from 1.1.1.1 port 53"

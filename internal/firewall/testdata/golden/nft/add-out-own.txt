@@ -4,6 +4,8 @@ add chain inet sush sush_out
 add rule inet sush sush_out ct state established,related accept comment "sush-base"
 add rule inet sush sush_out oif lo accept comment "sush-base"
 add rule inet sush sush_out meta l4proto { icmp, ipv6-icmp } accept comment "sush-base"
+add rule inet sush sush_out udp sport 68 udp dport 67 accept comment "sush-base"
+add rule inet sush sush_out udp sport 546 udp dport 547 accept comment "sush-base"
 add chain inet sush output { type filter hook output priority 10; policy accept; }
 add rule inet sush output jump sush_out
 add rule inet sush sush_out ip daddr 192.0.2.0/24 drop comment "sush: deny out to 192.0.2.0/24"

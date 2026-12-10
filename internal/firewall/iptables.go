@@ -62,47 +62,8 @@ func lines(s string) []string {
 }
 
 // iptCatchAll reports whether an `-A` line drops or rejects everything that
-// reaches it: besides the verdict only comment, limit and pkttype options.
-func iptCatchAll(line string) bool {
-	w := strings.Fields(line)
-	if len(w) < 4 || w[0] != "-A" {
-		return false
-	}
-	verdict := ""
-	for i := 2; i < len(w); i++ {
-		switch w[i] {
-		case "-j":
-			if i+1 >= len(w) {
-				return false
-			}
-			verdict = w[i+1]
-			i++
-		case "--reject-with", "--limit", "--limit-burst", "--pkt-type":
-			i++
-		case "--comment":
-			// skip a possibly quoted comment
-			if i+1 < len(w) && strings.HasPrefix(w[i+1], `"`) {
-				for i++; i < len(w) && !(strings.HasSuffix(w[i], `"`) && !strings.HasSuffix(w[i], `\"`)); i++ {
-				}
-			} else {
-				i++
-			}
-		case "-m":
-			if i+1 >= len(w) {
-				return false
-			}
-			switch w[i+1] {
-			case "comment", "limit", "pkttype":
-			default:
-				return false
-			}
-			i++
-		default:
-			return false
-		}
-	}
-	return verdict == "DROP" || verdict == "REJECT"
-}
+// reaches it (see detect.IptCatchAll).
+func iptCatchAll(line string) bool { return detect.IptCatchAll(line) }
 
 // lastVerdictLine returns the 1-based index of the last -A line on parent
 // that has a -j target, and that line.
@@ -126,14 +87,6 @@ func (t *Iptables) setup(bin string, d Direction) ([]runner.Cmd, error) {
 	chain, parent := iptChains(d)
 	var cmds []runner.Cmd
 	if _, err := t.query(bin, "-S", chain); err != nil {
-		iface := []string{"-i", "lo"}
-		if d == Out {
-			iface = []string{"-o", "lo"}
-		}
-		icmp := "icmp"
-		if bin == t.v6 {
-			icmp = "ipv6-icmp"
-		}
 		base := func(m ...string) runner.Cmd {
 			argv := append([]string{bin, "-A", chain}, m...)
 			return runner.Cmd{Argv: append(argv, "-m", "comment", "--comment", "sush-base", "-j", "ACCEPT")}
@@ -141,9 +94,10 @@ func (t *Iptables) setup(bin string, d Direction) ([]runner.Cmd, error) {
 		cmds = append(cmds,
 			runner.Cmd{Argv: []string{bin, "-N", chain}},
 			base("-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED"),
-			base(iface...),
-			base("-p", icmp),
 		)
+		for _, m := range iptBaseMatches(bin == t.v6, d) {
+			cmds = append(cmds, base(m...))
+		}
 	}
 	out, err := t.query(bin, "-S", parent)
 	if err != nil {
@@ -163,8 +117,9 @@ func (t *Iptables) setup(bin string, d Direction) ([]runner.Cmd, error) {
 	return cmds, nil
 }
 
-// ruleCmds renders the rule for one binary with op -A or -D.
-func ruleCmds(bin, op string, r Rule) []runner.Cmd {
+// ruleCmds renders the rule for one binary with op -A, -D or -R (for -R
+// insert the rule number after the chain), tagged with comment.
+func ruleCmds(bin, op string, r Rule, comment string) []runner.Cmd {
 	chain, _ := iptChains(r.Dir)
 	head := []string{bin, op, chain}
 	if r.From.IsValid() {
@@ -174,7 +129,7 @@ func ruleCmds(bin, op string, r Rule) []runner.Cmd {
 		head = append(head, "-d", r.To.String())
 	}
 	target := map[Action]string{Allow: "ACCEPT", Deny: "DROP", Reject: "REJECT"}[r.Action]
-	tail := []string{"-m", "comment", "--comment", tag(r), "-j", target}
+	tail := []string{"-m", "comment", "--comment", comment, "-j", target}
 	l4 := r.L4()
 	if l4 == nil {
 		return []runner.Cmd{{Argv: append(head, tail...)}}
@@ -202,7 +157,7 @@ func (t *Iptables) Add(r Rule, temp bool) (Plan, error) {
 			return Plan{}, err
 		}
 		p.Cmds = append(p.Cmds, cmds...)
-		p.Cmds = append(p.Cmds, ruleCmds(bin, "-A", r)...)
+		p.Cmds = append(p.Cmds, ruleCmds(bin, "-A", r, tagFor(r, temp))...)
 	}
 	if len(p.Cmds) == 0 {
 		return p, fmt.Errorf("no %s binary for an %s rule", "iptables", r.Family())
@@ -237,20 +192,42 @@ func iptComment(line string) string {
 	return b.String()
 }
 
-// tagged returns the canonical rules tagged in one chain of one binary.
-func (t *Iptables) tagged(bin, chain string) []Rule {
+// iptTagged is one tagged line of a sush chain: its rule (Temp from the
+// tag) and its 1-based position among the chain's rules.
+type iptTagged struct {
+	rule Rule
+	pos  int
+}
+
+// taggedLines returns the tagged lines of one chain of one binary.
+func (t *Iptables) taggedLines(bin, chain string) []iptTagged {
 	out, err := t.query(bin, "-S", chain)
 	if err != nil {
 		return nil
 	}
-	var rules []Rule
+	var res []iptTagged
+	pos := 0
 	for _, l := range lines(out) {
-		c := iptComment(l)
-		if !strings.HasPrefix(c, "sush: ") {
+		if !strings.HasPrefix(l, "-A "+chain+" ") {
 			continue
 		}
-		if r, err := ParseRule(strings.Fields(strings.TrimPrefix(c, "sush: "))); err == nil {
-			rules = append(rules, r)
+		pos++
+		if r, ok := parseTag(iptComment(l)); ok {
+			res = append(res, iptTagged{r, pos})
+		}
+	}
+	return res
+}
+
+// tagged returns the rules tagged in one chain of one binary, one per rule
+// (a tcp+udp rule has two lines).
+func (t *Iptables) tagged(bin, chain string) []Rule {
+	var rules []Rule
+	seen := map[string]bool{}
+	for _, x := range t.taggedLines(bin, chain) {
+		if !seen[x.rule.String()] {
+			seen[x.rule.String()] = true
+			rules = append(rules, x.rule)
 		}
 	}
 	return rules
@@ -276,15 +253,40 @@ func (t *Iptables) Delete(r Rule, temp bool) (Plan, error) {
 	chain, _ := iptChains(r.Dir)
 	var p Plan
 	for _, bin := range t.binsFor(r.Family()) {
-		for _, have := range t.tagged(bin, chain) {
-			if have.String() == r.String() {
-				p.Cmds = append(p.Cmds, ruleCmds(bin, "-D", r)...)
-				break
-			}
+		if have, ok := find(t.tagged(bin, chain), r); ok {
+			// -D matches the whole rule, comment included.
+			p.Cmds = append(p.Cmds, ruleCmds(bin, "-D", r, tagFor(r, have.Temp))...)
 		}
 	}
 	if len(p.Cmds) == 0 {
 		return p, fmt.Errorf("no sush rule %q", r.String())
+	}
+	return p, nil
+}
+
+// Promote replaces (-R, same position) each temp-tagged line of r with the
+// permanently tagged rule.
+func (t *Iptables) Promote(r Rule) (Plan, error) {
+	chain, _ := iptChains(r.Dir)
+	var p Plan
+	for _, bin := range t.binsFor(r.Family()) {
+		var pos []int
+		for _, x := range t.taggedLines(bin, chain) {
+			if x.rule.Temp && x.rule.String() == r.String() {
+				pos = append(pos, x.pos)
+			}
+		}
+		cmds := ruleCmds(bin, "-R", r, tagFor(r, false))
+		if len(pos) != len(cmds) {
+			continue
+		}
+		for i, c := range cmds {
+			argv := append(append(append([]string{}, c.Argv[:3]...), strconv.Itoa(pos[i])), c.Argv[3:]...)
+			p.Cmds = append(p.Cmds, runner.Cmd{Argv: argv})
+		}
+	}
+	if len(p.Cmds) == 0 {
+		return p, fmt.Errorf("no --temp sush rule %q", r.String())
 	}
 	return p, nil
 }
@@ -312,6 +314,9 @@ func (t *Iptables) Default(d Direction) (Policy, error) {
 }
 
 func (t *Iptables) SetDefault(pol Policy, d Direction, temp bool) (Plan, error) {
+	if temp {
+		return Plan{}, errTempDefault("iptables")
+	}
 	_, parent := iptChains(d)
 	target := "ACCEPT"
 	if pol == PolicyDeny {
@@ -340,23 +345,32 @@ func (t *Iptables) saveTo(bin, file string) (runner.Cmd, error) {
 	if err != nil {
 		return runner.Cmd{}, fmt.Errorf("%s-save: %v", bin, err)
 	}
-	return runner.Cmd{Argv: []string{"tee", file}, Stdin: out}, nil
+	// Rules added with --temp stay out of the saved file.
+	var keep []string
+	for _, l := range strings.Split(out, "\n") {
+		if !strings.Contains(l, `--comment "`+tempTagPrefix) && !strings.Contains(l, "--comment "+tempTagPrefix) {
+			keep = append(keep, l)
+		}
+	}
+	return runner.Cmd{Argv: []string{"tee", file}, Stdin: strings.Join(keep, "\n")}, nil
 }
 
 func (t *Iptables) Persist() (Plan, error) {
 	var p Plan
 	files := map[detect.Family][2]string{
-		detect.RHEL: {"/etc/sysconfig/iptables", "/etc/sysconfig/ip6tables"},
-		detect.Arch: {"/etc/iptables/iptables.rules", "/etc/iptables/ip6tables.rules"},
+		// The files iptables-persistent (netfilter-persistent) loads at boot;
+		// written here rather than with `netfilter-persistent save` so that
+		// --temp rules stay out and the variant sush uses is the one saved.
+		detect.Debian: {"/etc/iptables/rules.v4", "/etc/iptables/rules.v6"},
+		detect.RHEL:   {"/etc/sysconfig/iptables", "/etc/sysconfig/ip6tables"},
+		detect.Arch:   {"/etc/iptables/iptables.rules", "/etc/iptables/ip6tables.rules"},
 	}
 	switch t.distro {
 	case detect.Debian:
-		if t.bins["netfilter-persistent"] {
-			p.Cmds = append(p.Cmds, runner.Cmd{Argv: []string{"netfilter-persistent", "save"}})
-		} else {
+		if !t.bins["netfilter-persistent"] {
 			p.Warnings = append(p.Warnings, "install iptables-persistent to keep these rules after reboot; until then they last until reboot")
+			return p, nil
 		}
-		return p, nil
 	case detect.RHEL:
 		if _, err := t.query("test", "-f", "/etc/sysconfig/iptables-config"); err != nil {
 			p.Warnings = append(p.Warnings, "install iptables-services to keep these rules after reboot; until then they last until reboot")
@@ -378,7 +392,7 @@ func (t *Iptables) Persist() (Plan, error) {
 		}
 		p.Cmds = append(p.Cmds, c)
 	}
-	if t.bins["systemctl"] {
+	if t.bins["systemctl"] && t.distro != detect.Debian {
 		p.Cmds = append(p.Cmds, runner.Cmd{Argv: []string{"systemctl", "enable", "iptables", "ip6tables"}, Optional: true})
 	}
 	return p, nil
@@ -394,4 +408,35 @@ func (t *Iptables) List() (string, error) {
 		fmt.Fprintf(&b, "# %s -S\n%s", bin, out)
 	}
 	return b.String(), nil
+}
+
+// iptBaseMatches are the baseline accepts after ESTABLISHED,RELATED (see
+// baseRules in nft.go; the same set, one rule per ICMP type).
+func iptBaseMatches(v6 bool, d Direction) [][]string {
+	if d == Out {
+		if v6 {
+			return [][]string{{"-o", "lo"}, {"-p", "ipv6-icmp"}, {"-p", "udp", "-m", "udp", "--sport", "546", "--dport", "547"}}
+		}
+		return [][]string{{"-o", "lo"}, {"-p", "icmp"}, {"-p", "udp", "-m", "udp", "--sport", "68", "--dport", "67"}}
+	}
+	out := [][]string{{"-i", "lo"}}
+	if !v6 {
+		for _, ty := range []string{"destination-unreachable", "time-exceeded", "parameter-problem", "echo-request"} {
+			out = append(out, []string{"-p", "icmp", "-m", "icmp", "--icmp-type", ty})
+		}
+		return append(out, []string{"-p", "udp", "-m", "udp", "--sport", "67", "--dport", "68"})
+	}
+	icmp6 := func(ty string, extra ...string) []string {
+		return append([]string{"-p", "ipv6-icmp", "-m", "icmp6", "--icmpv6-type", ty}, extra...)
+	}
+	for _, ty := range []string{"destination-unreachable", "packet-too-big", "time-exceeded", "parameter-problem", "echo-request"} {
+		out = append(out, icmp6(ty))
+	}
+	for _, ty := range []string{"router-solicitation", "router-advertisement", "neighbour-solicitation", "neighbour-advertisement"} {
+		out = append(out, icmp6(ty, "-m", "hl", "--hl-eq", "255"))
+	}
+	for _, ty := range []string{"130", "131", "132", "143"} { // MLD query, report, done, v2 report
+		out = append(out, append([]string{"-s", "fe80::/10"}, icmp6(ty)...))
+	}
+	return append(out, []string{"-s", "fe80::/10", "-p", "udp", "-m", "udp", "--sport", "547", "--dport", "546"})
 }

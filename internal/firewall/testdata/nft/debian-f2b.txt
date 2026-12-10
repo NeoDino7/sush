@@ -1,0 +1,24 @@
+table inet filter { # handle 1
+	chain input { # handle 1
+		type filter hook input priority filter; policy accept;
+	}
+
+	chain forward { # handle 2
+		type filter hook forward priority filter; policy accept;
+	}
+
+	chain output { # handle 3
+		type filter hook output priority filter; policy accept;
+	}
+}
+table inet f2b-table { # handle 2
+	set addr-set-sshd { # handle 1
+		type ipv4_addr
+		elements = { 198.51.100.66 }
+	}
+
+	chain f2b-chain { # handle 2
+		type filter hook input priority filter - 1; policy accept;
+		tcp dport 22 ip saddr @addr-set-sshd reject with icmp port-unreachable # handle 3
+	}
+}

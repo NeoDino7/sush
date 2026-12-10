@@ -243,7 +243,7 @@ func TestIptablesPersist(t *testing.T) {
 		cmds    []string
 		warn    string
 	}{
-		{detect.Debian, []string{"netfilter-persistent"}, false, []string{"netfilter-persistent save"}, ""},
+		{detect.Debian, []string{"netfilter-persistent"}, false, []string{"tee /etc/iptables/rules.v4", "tee /etc/iptables/rules.v6"}, ""},
 		{detect.Debian, nil, false, nil, "iptables-persistent"},
 		{detect.RHEL, []string{"systemctl"}, true, []string{"tee /etc/sysconfig/iptables", "tee /etc/sysconfig/ip6tables", "systemctl enable iptables ip6tables"}, ""},
 		{detect.RHEL, nil, false, nil, "iptables-services"},
@@ -274,6 +274,31 @@ func TestIptablesPersist(t *testing.T) {
 			if c.Argv[0] == "systemctl" && !c.Optional {
 				t.Error("systemctl enable must be optional")
 			}
+		}
+	}
+}
+
+func TestIptablesBaselineIsEssentialOnly(t *testing.T) {
+	p, err := newIpt(freshIpt("-P INPUT DROP\n"), detect.Debian).Add(mustRule(t, "allow in port 80 proto tcp"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(argvs(p), "\n")
+	for _, want := range []string{
+		"iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type echo-request -m comment --comment sush-base -j ACCEPT",
+		"iptables -A SUSH-INPUT -p udp -m udp --sport 67 --dport 68 -m comment --comment sush-base -j ACCEPT",
+		"ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type packet-too-big -m comment --comment sush-base -j ACCEPT",
+		"ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type neighbour-solicitation -m hl --hl-eq 255 -m comment --comment sush-base -j ACCEPT",
+		"ip6tables -A SUSH-INPUT -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 143 -m comment --comment sush-base -j ACCEPT",
+		"ip6tables -A SUSH-INPUT -s fe80::/10 -p udp -m udp --sport 547 --dport 546 -m comment --comment sush-base -j ACCEPT",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("plan lacks %s", want)
+		}
+	}
+	for _, bad := range []string{"-p icmp -m comment", "-p ipv6-icmp -m comment"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("inbound must not accept every ICMP type: %s", bad)
 		}
 	}
 }

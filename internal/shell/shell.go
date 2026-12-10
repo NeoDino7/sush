@@ -33,6 +33,9 @@ type Shell struct {
 	Out, Err io.Writer
 	// Getenv reads the environment; nil means os.Getenv.
 	Getenv func(string) string
+	// SelfArgs are flags put before the line when a family line needs the
+	// real shell and runs this binary from there (the flags sush got).
+	SelfArgs []string
 
 	prevDir string // directory before the last successful cd, for cd -
 	last    int    // status of the last executed line, for a bare exit
@@ -330,7 +333,11 @@ func (s *Shell) passthroughSelf(line string) int {
 		s.errorf("cannot find the sush binary: %v", err)
 		return 1
 	}
-	return s.passthrough(shellQuote(exe) + " " + line)
+	cmd := shellQuote(exe)
+	for _, a := range s.SelfArgs {
+		cmd += " " + shellQuote(a)
+	}
+	return s.passthrough(cmd + " " + line)
 }
 
 func shellQuote(s string) string {

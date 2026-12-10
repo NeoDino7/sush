@@ -1,12 +1,29 @@
 iptables -N SUSH-INPUT
 iptables -A SUSH-INPUT -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment sush-base -j ACCEPT
 iptables -A SUSH-INPUT -i lo -m comment --comment sush-base -j ACCEPT
-iptables -A SUSH-INPUT -p icmp -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type destination-unreachable -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type time-exceeded -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type parameter-problem -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type echo-request -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p udp -m udp --sport 67 --dport 68 -m comment --comment sush-base -j ACCEPT
 iptables -A INPUT -j SUSH-INPUT
 iptables -P INPUT DROP
 ip6tables -N SUSH-INPUT
 ip6tables -A SUSH-INPUT -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment sush-base -j ACCEPT
 ip6tables -A SUSH-INPUT -i lo -m comment --comment sush-base -j ACCEPT
-ip6tables -A SUSH-INPUT -p ipv6-icmp -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type destination-unreachable -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type packet-too-big -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type time-exceeded -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type parameter-problem -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type echo-request -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type router-solicitation -m hl --hl-eq 255 -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type router-advertisement -m hl --hl-eq 255 -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type neighbour-solicitation -m hl --hl-eq 255 -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m icmp6 --icmpv6-type neighbour-advertisement -m hl --hl-eq 255 -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 130 -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 131 -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 132 -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 143 -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -s fe80::/10 -p udp -m udp --sport 547 --dport 546 -m comment --comment sush-base -j ACCEPT
 ip6tables -A INPUT -j SUSH-INPUT
 ip6tables -P INPUT DROP

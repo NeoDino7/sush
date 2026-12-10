@@ -79,7 +79,7 @@ func locate(rs NftRuleset, d Direction) (nftLoc, error) {
 	} else {
 		var droppers []NftChain
 		for _, c := range rs.ForeignBaseChains(hook) {
-			if rs.Drops(c) {
+			if rs.Filters(c) {
 				droppers = append(droppers, c)
 			}
 		}
@@ -125,24 +125,46 @@ func locate(rs NftRuleset, d Direction) (nftLoc, error) {
 	return l, nil
 }
 
+// baseRules keep a deny-by-default host working, like ufw's before rules:
+// tracked connections, loopback, and inbound only the essential ICMP types,
+// neighbor discovery (hop limit 255), MLD from link-local and DHCP client
+// replies; outbound all ICMP and DHCP client requests. Each family's lines
+// go only into tables of that family.
 func baseRules(l nftLoc, d Direction) []string {
-	iface := "iif lo"
-	if d == Out {
-		iface = "oif lo"
+	v4, v6 := l.family != "ip6", l.family != "ip"
+	var m []string
+	add := func(ok bool, match string) {
+		if ok {
+			m = append(m, match)
+		}
 	}
-	icmp := "meta l4proto { icmp, ipv6-icmp }"
-	switch l.family {
-	case "ip":
-		icmp = "meta l4proto icmp"
-	case "ip6":
-		icmp = "meta l4proto ipv6-icmp"
+	if d == Out {
+		icmp := "meta l4proto { icmp, ipv6-icmp }"
+		switch l.family {
+		case "ip":
+			icmp = "meta l4proto icmp"
+		case "ip6":
+			icmp = "meta l4proto ipv6-icmp"
+		}
+		add(true, "oif lo")
+		add(true, icmp)
+		add(v4, "udp sport 68 udp dport 67")
+		add(v6, "udp sport 546 udp dport 547")
+	} else {
+		add(true, "iif lo")
+		add(v4, "icmp type { destination-unreachable, time-exceeded, parameter-problem, echo-request }")
+		add(v6, "icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request }")
+		add(v6, "ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert }")
+		add(v6, "ip6 saddr fe80::/10 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, mld2-listener-report }")
+		add(v4, "udp sport 67 udp dport 68")
+		add(v6, "ip6 saddr fe80::/10 udp sport 547 udp dport 546")
 	}
 	p := "add rule " + l.prefix() + " " + l.chain + " "
-	return []string{
-		p + `ct state established,related accept comment "sush-base"`,
-		p + iface + ` accept comment "sush-base"`,
-		p + icmp + ` accept comment "sush-base"`,
+	out := []string{p + `ct state established,related accept comment "sush-base"`}
+	for _, match := range m {
+		out = append(out, p+match+` accept comment "sush-base"`)
 	}
+	return out
 }
 
 // setup returns the script lines that create whatever is missing.
@@ -205,8 +227,6 @@ func nftMatches(r Rule) string {
 	return strings.Join(append(parts, verdict), " ")
 }
 
-func tag(r Rule) string { return "sush: " + r.String() }
-
 func script(lines []string) runner.Cmd {
 	return runner.Cmd{Argv: []string{"nft", "-f", "-"}, Stdin: strings.Join(lines, "\n") + "\n"}
 }
@@ -246,7 +266,7 @@ func (n *Nft) Add(r Rule, temp bool) (Plan, error) {
 		p.Warnings = append(p.Warnings, warn)
 	}
 	lines := setup(l, r.Dir)
-	lines = append(lines, fmt.Sprintf("add rule %s %s %s comment %q", l.prefix(), l.chain, nftMatches(r), tag(r)))
+	lines = append(lines, fmt.Sprintf("add rule %s %s %s comment %q", l.prefix(), l.chain, nftMatches(r), tagFor(r, temp)))
 	p.Cmds = []runner.Cmd{script(lines)}
 	return p, nil
 }
@@ -260,7 +280,7 @@ func sushRules(rs NftRuleset, d Direction) []NftRule {
 			continue
 		}
 		for _, r := range rs.RulesIn(c.Family, c.Table, c.Name) {
-			if strings.HasPrefix(r.Comment, "sush: ") {
+			if _, ok := parseTag(r.Comment); ok {
 				out = append(out, r)
 			}
 		}
@@ -275,7 +295,7 @@ func (n *Nft) Delete(r Rule, temp bool) (Plan, error) {
 	}
 	var p Plan
 	for _, nr := range sushRules(rs, r.Dir) {
-		if nr.Comment == tag(r) {
+		if have, _ := parseTag(nr.Comment); have.String() == r.String() {
 			p.Cmds = append(p.Cmds, runner.Cmd{Argv: []string{"nft", "delete", "rule", nr.Family, nr.Table, nr.Chain, "handle", strconv.Itoa(nr.Handle)}})
 		}
 	}
@@ -293,8 +313,8 @@ func (n *Nft) Rules() (sush, foreign []Rule, err error) {
 	seen := map[string]bool{}
 	for _, d := range []Direction{In, Out} {
 		for _, nr := range sushRules(rs, d) {
-			r, err := ParseRule(strings.Fields(strings.TrimPrefix(nr.Comment, "sush: ")))
-			if err != nil || seen[r.String()] {
+			r, ok := parseTag(nr.Comment)
+			if !ok || seen[r.String()] {
 				continue
 			}
 			seen[r.String()] = true
@@ -320,6 +340,9 @@ func (n *Nft) Default(d Direction) (Policy, error) {
 }
 
 func (n *Nft) SetDefault(pol Policy, d Direction, temp bool) (Plan, error) {
+	if temp {
+		return Plan{}, errTempDefault("nft")
+	}
 	rs, err := n.ruleset()
 	if err != nil {
 		return Plan{}, err
@@ -390,7 +413,7 @@ func (n *Nft) Persist() (Plan, error) {
 		if err != nil {
 			return Plan{}, fmt.Errorf("snapshot table %s: %v", t, err)
 		}
-		fmt.Fprintf(&snap, "table %s\ndelete table %s\n%s", t, t, out)
+		fmt.Fprintf(&snap, "table %s\ndelete table %s\n%s", t, t, withoutTempRules(out))
 	}
 	p := Plan{Cmds: []runner.Cmd{
 		{Argv: []string{"mkdir", "-p", "/etc/sush"}},
@@ -412,4 +435,36 @@ func (n *Nft) Persist() (Plan, error) {
 
 func (n *Nft) List() (string, error) {
 	return n.r.Query(runner.Cmd{Argv: []string{"nft", "list", "ruleset"}})
+}
+
+// Promote rewrites the temp-tagged copies of r with the permanent tag, in
+// place (replace keeps the rule's position, so the first-added order holds).
+func (n *Nft) Promote(r Rule) (Plan, error) {
+	rs, err := n.ruleset()
+	if err != nil {
+		return Plan{}, err
+	}
+	var lines []string
+	for _, nr := range sushRules(rs, r.Dir) {
+		if have, _ := parseTag(nr.Comment); have.Temp && have.String() == r.String() {
+			lines = append(lines, fmt.Sprintf("replace rule %s %s %s handle %d %s comment %q",
+				nr.Family, nr.Table, nr.Chain, nr.Handle, nftMatches(r), tagFor(r, false)))
+		}
+	}
+	if len(lines) == 0 {
+		return Plan{}, fmt.Errorf("no --temp sush rule %q", r.String())
+	}
+	return Plan{Cmds: []runner.Cmd{script(lines)}}, nil
+}
+
+// withoutTempRules drops the lines of an `nft -s list` dump that hold rules
+// added with --temp (nft prints one rule per line).
+func withoutTempRules(dump string) string {
+	var keep []string
+	for _, l := range strings.Split(dump, "\n") {
+		if !strings.Contains(l, `comment "`+tempTagPrefix) {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, "\n")
 }

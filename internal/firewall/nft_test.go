@@ -206,3 +206,68 @@ func TestNftIPOnlyHostTable(t *testing.T) {
 	}
 	golden(t, "nft/add-ip-host.txt", planText(p))
 }
+
+// fail2ban's table drops banned addresses only: sush must not move into it.
+func TestNftNeverAdoptsBlocklistTable(t *testing.T) {
+	p, err := nftWith(t, nftFixture(t, "debian-f2b")).Add(mustRule(t, "allow in port 80"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := strings.Join(scriptLines(t, p), "\n"); strings.Contains(s, "f2b") || !strings.Contains(s, "add table inet sush") {
+		t.Fatalf("script:\n%s", s)
+	}
+	p, err = nftWith(t, nftFixture(t, "arch-f2b")).Add(mustRule(t, "allow in port 80"), false)
+	if err != nil {
+		t.Fatalf("arch stock plus fail2ban is one firewall: %v", err)
+	}
+	if s := strings.Join(scriptLines(t, p), "\n"); strings.Contains(s, "f2b") || !strings.Contains(s, "add chain inet filter sush_in") {
+		t.Fatalf("script:\n%s", s)
+	}
+}
+
+// The baseline keeps a deny-by-default host working (ufw's before rules):
+// essential ICMP only, neighbor discovery at hop limit 255, MLD from
+// link-local, and DHCP client replies. Not every ICMP type.
+func TestNftBaselineIsEssentialOnly(t *testing.T) {
+	p, err := nftWith(t, nftFixture(t, "debian-stock")).SetDefault(PolicyDeny, In, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(scriptLines(t, p), "\n")
+	for _, want := range []string{
+		`icmp type { destination-unreachable, time-exceeded, parameter-problem, echo-request } accept comment "sush-base"`,
+		`icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request } accept comment "sush-base"`,
+		`ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept comment "sush-base"`,
+		`ip6 saddr fe80::/10 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, mld2-listener-report } accept comment "sush-base"`,
+		`udp sport 67 udp dport 68 accept comment "sush-base"`,
+		`ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept comment "sush-base"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("script lacks %s\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "meta l4proto { icmp, ipv6-icmp } accept") {
+		t.Errorf("inbound must not accept every ICMP type:\n%s", s)
+	}
+	p, err = nftWith(t, nftFixture(t, "debian-stock")).SetDefault(PolicyDeny, Out, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = strings.Join(scriptLines(t, p), "\n")
+	for _, want := range []string{`udp sport 68 udp dport 67 accept`, `udp sport 546 udp dport 547 accept`, `meta l4proto { icmp, ipv6-icmp } accept`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("outbound script lacks %s\n%s", want, s)
+		}
+	}
+}
+
+func TestNftBaselineFollowsTableFamily(t *testing.T) {
+	p, err := nftWith(t, ipHostJSON).Add(mustRule(t, "allow in port 80 proto tcp"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(scriptLines(t, p), "\n")
+	if strings.Contains(s, "icmpv6") || strings.Contains(s, "ip6 ") || !strings.Contains(s, "icmp type {") || !strings.Contains(s, "udp sport 67 udp dport 68") {
+		t.Fatalf("an ip table gets the IPv4 baseline only:\n%s", s)
+	}
+}

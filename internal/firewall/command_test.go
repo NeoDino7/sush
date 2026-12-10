@@ -110,9 +110,9 @@ func TestRunTempSkipsPersist(t *testing.T) {
 	}
 }
 
-func TestRunDuplicateIsNoop(t *testing.T) {
+func TestRunDuplicateAddsNothing(t *testing.T) {
 	h := newHarness(t, &fakeBackend{sush: rules(t, "allow in port 80")}, nil)
-	if code := h.do(Options{}, "allow in port 80"); code != 0 || len(h.fb.calls) != 0 {
+	if code := h.do(Options{}, "allow in port 80"); code != 0 || strings.Contains(strings.Join(h.fb.calls, "|"), "add") {
 		t.Fatalf("exit %d calls %q", code, h.fb.calls)
 	}
 	if !strings.Contains(h.out.String(), "already present: allow in port 80") {
@@ -322,4 +322,9 @@ func TestRunStatusShowsSelectionWarnings(t *testing.T) {
 	if !strings.Contains(h.err.String(), "warning: other rulesets also drop traffic: iptables-nft") {
 		t.Fatalf("err %q out %q", h.err.String(), h.out.String())
 	}
+}
+
+func (f *fakeBackend) Promote(r Rule) (Plan, error) {
+	f.calls = append(f.calls, "promote "+r.String())
+	return Plan{}, nil
 }

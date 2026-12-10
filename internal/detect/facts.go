@@ -102,28 +102,68 @@ func iptVariants(bins map[string]bool) []string {
 	return out
 }
 
-// IptablesDrops reports whether `iptables -S` output has policy DROP on
-// chain or an -A rule on chain that jumps to DROP or REJECT.
+// IptablesDrops reports whether chain filters in `iptables -S` output: its
+// policy is DROP, or its last rule with a target is a catch-all DROP or
+// REJECT. Chains that only drop specific traffic (fail2ban, manual bans)
+// are blocklists, not the firewall.
 func IptablesDrops(save, chain string) bool {
+	last := ""
 	for _, line := range strings.Split(save, "\n") {
 		w := strings.Fields(line)
 		if len(w) < 3 || w[1] != chain {
 			continue
 		}
-		switch w[0] {
-		case "-P":
-			if w[2] == "DROP" {
-				return true
-			}
-		case "-A":
-			for i := 2; i+1 < len(w); i++ {
-				if w[i] == "-j" && (w[i+1] == "DROP" || w[i+1] == "REJECT") {
-					return true
-				}
-			}
+		switch {
+		case w[0] == "-P" && w[2] == "DROP":
+			return true
+		case w[0] == "-A" && strings.Contains(" "+line+" ", " -j "):
+			last = line
 		}
 	}
-	return false
+	return last != "" && IptCatchAll(last)
+}
+
+// IptCatchAll reports whether an `-A` line drops or rejects everything that
+// reaches it: besides the verdict only comment, limit and pkttype options.
+func IptCatchAll(line string) bool {
+	w := strings.Fields(line)
+	if len(w) < 4 || w[0] != "-A" {
+		return false
+	}
+	verdict := ""
+	for i := 2; i < len(w); i++ {
+		switch w[i] {
+		case "-j":
+			if i+1 >= len(w) {
+				return false
+			}
+			verdict = w[i+1]
+			i++
+		case "--reject-with", "--limit", "--limit-burst", "--pkt-type":
+			i++
+		case "--comment":
+			// skip a possibly quoted comment
+			if i+1 < len(w) && strings.HasPrefix(w[i+1], `"`) {
+				for i++; i < len(w) && !(strings.HasSuffix(w[i], `"`) && !strings.HasSuffix(w[i], `\"`)); i++ {
+				}
+			} else {
+				i++
+			}
+		case "-m":
+			if i+1 >= len(w) {
+				return false
+			}
+			switch w[i+1] {
+			case "comment", "limit", "pkttype":
+			default:
+				return false
+			}
+			i++
+		default:
+			return false
+		}
+	}
+	return verdict == "DROP" || verdict == "REJECT"
 }
 
 func hasSushChain(save string) bool {

@@ -121,34 +121,54 @@ func (rs NftRuleset) ForeignBaseChains(hook string) []NftChain {
 	return out
 }
 
-// Drops reports whether the chain can drop traffic: policy drop, or a
-// drop/reject rule in it or in a chain it jumps to (sush's own chains aside).
-func (rs NftRuleset) Drops(c NftChain) bool {
+// Filters reports whether the chain is a firewall rather than a blocklist:
+// its policy drops, or whatever reaches its end is dropped or rejected (a
+// trailing catch-all, also behind a final unconditional jump or goto).
+// Chains that drop only specific traffic, like fail2ban's or crowdsec's,
+// do not filter: sush never moves into them and they never compete with
+// the real firewall.
+func (rs NftRuleset) Filters(c NftChain) bool {
 	if c.Policy == "drop" {
 		return true
 	}
 	seen := map[string]bool{}
-	var walk func(chain string) bool
-	walk = func(chain string) bool {
+	var ends func(chain string) bool
+	ends = func(chain string) bool {
 		if seen[chain] || chain == "sush_in" || chain == "sush_out" {
 			return false
 		}
 		seen[chain] = true
-		for _, r := range rs.RulesIn(c.Family, c.Table, chain) {
-			v := r.Verdict()
-			if v == "drop" || v == "reject" {
+		rules := rs.RulesIn(c.Family, c.Table, chain)
+		for i := len(rules) - 1; i >= 0; i-- {
+			v := rules[i].Verdict()
+			if v == "" {
+				continue
+			}
+			if rules[i].IsCatchAll() {
 				return true
 			}
-			if t, ok := strings.CutPrefix(v, "jump:"); ok && walk(t) {
-				return true
+			t, ok := strings.CutPrefix(v, "jump:")
+			if !ok {
+				t, ok = strings.CutPrefix(v, "goto:")
 			}
-			if t, ok := strings.CutPrefix(v, "goto:"); ok && walk(t) {
-				return true
-			}
+			return ok && rules[i].unconditional() && ends(t)
 		}
 		return false
 	}
-	return walk(c.Name)
+	return ends(c.Name)
+}
+
+// unconditional reports whether the rule has no matches: only counter, log
+// and its verdict.
+func (r NftRule) unconditional() bool {
+	for _, e := range r.Expr {
+		switch k, _ := exprKey(e); k {
+		case "counter", "log", "jump", "goto":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func exprKey(raw json.RawMessage) (string, json.RawMessage) {

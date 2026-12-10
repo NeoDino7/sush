@@ -133,3 +133,31 @@ func TestPrimeSudoSkipsPromptWhenNotNeeded(t *testing.T) {
 		t.Fatalf("calls %q", calls)
 	}
 }
+
+func TestOptionFlagsRoundTrip(t *testing.T) {
+	for _, o := range []firewall.Options{{}, {DryRun: true}, {Temp: true, Yes: true, Backend: "nft"}} {
+		got, rest, err := SplitGlobalFlags(append(optionFlags(o), "firewall"))
+		if err != nil || got != o || !reflect.DeepEqual(rest, []string{"firewall"}) {
+			t.Errorf("%+v: got %+v %q %v", o, got, rest, err)
+		}
+	}
+}
+
+func TestSessionGetenvFallsBackToParents(t *testing.T) {
+	own := map[string]string{"HOME": "/root"}
+	parents := 0
+	g := sessionGetenv(func(k string) string { return own[k] }, func(k string) string {
+		parents++
+		return "203.0.113.7 5 192.0.2.10 22"
+	})
+	if got := g("SSH_CONNECTION"); got != "203.0.113.7 5 192.0.2.10 22" {
+		t.Fatalf("got %q", got)
+	}
+	if g("HOME") != "/root" || g("OTHER") != "" || parents != 1 {
+		t.Fatalf("only SSH_CONNECTION looks at parents (%d lookups)", parents)
+	}
+	own["SSH_CONNECTION"] = "198.51.100.1 5 192.0.2.10 2222"
+	if got := g("SSH_CONNECTION"); got != own["SSH_CONNECTION"] || parents != 1 {
+		t.Fatalf("own value wins: %q", got)
+	}
+}

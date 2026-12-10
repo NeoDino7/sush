@@ -46,6 +46,7 @@ func TestAuto(t *testing.T) {
 			f.IptDrops = []string{"iptables-legacy"}
 			return f
 		}, "arch-stock", "iptables", "already live in iptables", "inet filter"},
+		{"arch plus fail2ban", func() detect.Facts { return facts(all...) }, "arch-f2b", "nft", "", ""},
 		{"manager wins over sticky", func() detect.Facts { f := facts(all...); f.UFWActive = true; return f }, "sush-own", "ufw", "", "earlier backend"},
 	}
 	for _, tc := range cases {

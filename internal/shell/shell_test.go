@@ -432,3 +432,19 @@ func TestHistoryPath(t *testing.T) {
 		}
 	}
 }
+
+// Flags given to sush itself must reach lines that run through the real
+// shell, or `sush --dry-run` would change the firewall for `... | cat`.
+func TestLineSelfPassthroughKeepsOuterFlags(t *testing.T) {
+	orig := executable
+	t.Cleanup(func() { executable = orig })
+	executable = func() (string, error) { return "/bin/echo", nil }
+	s, _, out, errb := newTestShell(t)
+	s.SelfArgs = []string{"--dry-run", "--backend", "nft"}
+	if _, code := s.Line("firewall allow in port 80 | cat"); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if out.String() != "--dry-run --backend nft firewall allow in port 80\n" {
+		t.Fatalf("out = %q", out)
+	}
+}

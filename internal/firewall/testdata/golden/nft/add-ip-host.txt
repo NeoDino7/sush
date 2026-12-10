@@ -2,7 +2,8 @@ nft -f - <<'EOF'
 add chain ip fw sush_in
 add rule ip fw sush_in ct state established,related accept comment "sush-base"
 add rule ip fw sush_in iif lo accept comment "sush-base"
-add rule ip fw sush_in meta l4proto icmp accept comment "sush-base"
+add rule ip fw sush_in icmp type { destination-unreachable, time-exceeded, parameter-problem, echo-request } accept comment "sush-base"
+add rule ip fw sush_in udp sport 67 udp dport 68 accept comment "sush-base"
 add rule ip fw in jump sush_in
 add rule ip fw sush_in tcp dport 22 accept comment "sush: allow in port 22 proto tcp"
 EOF

@@ -125,6 +125,9 @@ func TestIptablesDrops(t *testing.T) {
 		{"-P INPUT DROP", "INPUT", true},
 		{"-P INPUT ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT", "INPUT", false},
 		{"-A OUTPUT -j DROP", "INPUT", false},
+		{"-P INPUT ACCEPT\n-A INPUT -s 1.2.3.4/32 -j DROP", "INPUT", false},
+		{"-P INPUT ACCEPT\n-A INPUT -p tcp -m multiport --dports 22 -j f2b-sshd\n-A f2b-sshd -s 5.6.7.8/32 -j REJECT --reject-with icmp-port-unreachable\n-A f2b-sshd -j RETURN", "INPUT", false},
+		{"-P INPUT ACCEPT\n-A INPUT -s 1.2.3.4/32 -j DROP\n-A INPUT -p tcp --dport 22 -j ACCEPT\n-A INPUT -m limit --limit 5/min -j REJECT", "INPUT", true},
 	}
 	for _, c := range cases {
 		if got := IptablesDrops(c.save, c.chain); got != c.want {

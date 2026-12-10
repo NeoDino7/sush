@@ -68,7 +68,7 @@ func nftDroppers(rs NftRuleset) []string {
 	for _, hook := range []string{"input", "output"} {
 		for _, c := range rs.ForeignBaseChains(hook) {
 			key := c.Family + " " + c.Table
-			if rs.Drops(c) && !seen[key] {
+			if rs.Filters(c) && !seen[key] {
 				seen[key] = true
 				out = append(out, key)
 			}

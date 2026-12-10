@@ -49,7 +49,7 @@ func TestArchStock(t *testing.T) {
 	if got := chainNames(fc); len(got) != 1 || got[0] != "inet filter input" {
 		t.Fatalf("foreign input chains = %v", got)
 	}
-	if !rs.Drops(fc[0]) {
+	if !rs.Filters(fc[0]) {
 		t.Fatal("arch input chain drops")
 	}
 	rules := rs.RulesIn("inet", "filter", "input")
@@ -79,7 +79,7 @@ func TestArchStock(t *testing.T) {
 func TestDebianStock(t *testing.T) {
 	rs := loadNft(t, "debian-stock")
 	fc := rs.ForeignBaseChains("input")
-	if len(fc) != 1 || rs.Drops(fc[0]) {
+	if len(fc) != 1 || rs.Filters(fc[0]) {
 		t.Fatalf("foreign = %v", chainNames(fc))
 	}
 	if _, ok := CatchAllHandle(rs.RulesIn("inet", "filter", "input")); ok {
@@ -108,7 +108,7 @@ func TestTwoDroppers(t *testing.T) {
 		t.Fatalf("foreign = %v", chainNames(fc))
 	}
 	for _, c := range fc {
-		if !rs.Drops(c) {
+		if !rs.Filters(c) {
 			t.Fatalf("%s does not drop", c.Table)
 		}
 	}
@@ -150,14 +150,48 @@ const jumpDropJSON = `{"nftables": [
 {"rule": {"family": "inet", "table": "hand", "chain": "mine", "handle": 4, "expr": [{"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 22}}, {"drop": null}]}}
 ]}`
 
-func TestDropsFollowsJumps(t *testing.T) {
+func TestFiltersIgnoresMatchSpecificDrops(t *testing.T) {
 	rs, err := ParseNftJSON(jumpDropJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fc := rs.ForeignBaseChains("input")
-	if len(fc) != 1 || !rs.Drops(fc[0]) {
-		t.Fatalf("a base chain jumping into a dropping chain drops: %v", chainNames(fc))
+	if len(fc) != 1 || rs.Filters(fc[0]) {
+		t.Fatalf("a jump into a chain that drops only tcp/22 is a blocklist, not the firewall: %v", chainNames(fc))
+	}
+}
+
+const jumpCatchAllJSON = `{"nftables": [
+{"chain": {"family": "inet", "table": "hand", "name": "input", "handle": 1, "type": "filter", "hook": "input", "prio": 0, "policy": "accept"}},
+{"chain": {"family": "inet", "table": "hand", "name": "mine", "handle": 2}},
+{"rule": {"family": "inet", "table": "hand", "chain": "input", "handle": 3, "expr": [{"jump": {"target": "mine"}}]}},
+{"rule": {"family": "inet", "table": "hand", "chain": "mine", "handle": 4, "expr": [{"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 22}}, {"accept": null}]}},
+{"rule": {"family": "inet", "table": "hand", "chain": "mine", "handle": 5, "expr": [{"reject": null}]}}
+]}`
+
+func TestFiltersFollowsTrailingJump(t *testing.T) {
+	rs, err := ParseNftJSON(jumpCatchAllJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := rs.ForeignBaseChains("input")
+	if len(fc) != 1 || !rs.Filters(fc[0]) {
+		t.Fatalf("a trailing jump into a chain ending in a catch-all reject filters: %v", chainNames(fc))
+	}
+}
+
+func TestFiltersIgnoresFail2ban(t *testing.T) {
+	for name, want := range map[string]string{"debian-f2b": "", "arch-f2b": "inet filter input"} {
+		rs := loadNft(t, name)
+		var got []string
+		for _, c := range rs.ForeignBaseChains("input") {
+			if rs.Filters(c) {
+				got = append(got, c.Family+" "+c.Table+" "+c.Name)
+			}
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("%s: filtering chains %q, want %q", name, got, want)
+		}
 	}
 }
 

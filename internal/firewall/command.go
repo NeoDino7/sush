@@ -314,19 +314,51 @@ const (
 	stop
 )
 
-// guard checks whether the SSH session survives the change. after is the
-// rule list once the change is made, def the default policy then, and
-// removed the rule being deleted (if any).
-func (c *cmd) guard(sush, after []Rule, def Policy, defKnown bool, removed *Rule) guardResult {
+// permanent drops the rules added with --temp: the rule set after a reboot.
+func permanent(rules []Rule) []Rule {
+	var out []Rule
+	for _, r := range rules {
+		if !r.Temp {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// states are the sush rule sets a change has to keep the session alive in:
+// the live one, and for a permanent change also the one after a reboot.
+func (c *cmd) states(sush []Rule) [][]Rule {
+	if c.o.Temp {
+		return [][]Rule{sush}
+	}
+	return [][]Rule{sush, permanent(sush)}
+}
+
+// guard checks whether the SSH session survives the change. after builds
+// the full rule list once the change is made from a sush rule set, def is
+// the default policy then, and removed the rule being deleted (if any).
+func (c *cmd) guard(sush []Rule, after func([]Rule) []Rule, def Policy, defKnown bool, removed *Rule) guardResult {
 	if !c.ssh {
 		return proceed
 	}
-	if Simulate(after, def, defKnown, c.ses) == Allowed {
+	safe := true
+	for _, s := range c.states(sush) {
+		if Simulate(after(s), def, defKnown, c.ses) != Allowed {
+			safe = false
+		}
+	}
+	if safe {
 		return proceed
 	}
 	c.warn("this change may lock out your SSH session from %s (port %d)", c.ses.Client, c.ses.Port)
 	sr := SessionRule(c.ses)
-	offer := !has(sush, sr) && (removed == nil || removed.String() != sr.String())
+	// A --temp session rule does not count for a permanent change: it is
+	// gone after a reboot, so it is offered again (and then made permanent).
+	kept := sush
+	if !c.o.Temp {
+		kept = permanent(sush)
+	}
+	offer := !has(kept, sr) && (removed == nil || removed.String() != sr.String())
 	switch {
 	case c.o.Yes || c.o.DryRun:
 		if offer {
@@ -358,15 +390,23 @@ func (c *cmd) guard(sush, after []Rule, def Policy, defKnown bool, removed *Rule
 	return stop
 }
 
-// runGuard applies the guard's outcome: adds the session rule when chosen.
-func (c *cmd) runGuard(g guardResult) bool {
+// runGuard applies the guard's outcome: adds the session rule when chosen,
+// or makes a --temp copy of it permanent.
+func (c *cmd) runGuard(g guardResult, sush []Rule) bool {
 	switch g {
 	case stop:
 		return false
 	case addSession:
 		sr := SessionRule(c.ses)
-		c.say("adding %q first", sr.String())
-		p, err := c.b.Add(sr, c.o.Temp)
+		var p Plan
+		var err error
+		if have, ok := find(sush, sr); ok && have.Temp && !c.o.Temp {
+			c.say("making it permanent first: %s", sr)
+			p, err = c.b.Promote(sr)
+		} else {
+			c.say("adding %q first", sr.String())
+			p, err = c.b.Add(sr, c.o.Temp)
+		}
 		if err != nil {
 			fmt.Fprintln(c.e.Err, err)
 			return false
@@ -393,9 +433,24 @@ func (c *cmd) add(r Rule) int {
 	if err != nil {
 		return c.fail(1, "%v", err)
 	}
-	if has(sush, r) {
+	if have, ok := find(sush, r); ok {
+		if have.Temp && !c.o.Temp {
+			c.say("making it permanent: %s", r)
+			p, err := c.b.Promote(r)
+			if err != nil {
+				return c.fail(1, "%v", err)
+			}
+			if !c.apply(p) {
+				return 1
+			}
+			return c.finish()
+		}
 		c.say("already present: %s", r)
-		return 0
+		if c.o.Temp {
+			return 0
+		}
+		// Save again: an earlier save may have failed.
+		return c.finish()
 	}
 	if has(foreign, r) {
 		c.say("already present (not managed by sush): %s", r)
@@ -410,8 +465,8 @@ func (c *cmd) add(r Rule) int {
 		c.warn("nothing is blocking %sbound traffic, so this allow changes nothing until you run: firewall default deny %s", r.Dir, r.Dir)
 	}
 	if r.Action != Allow && r.Dir == In {
-		inDef, inKnown := def, known
-		if !c.runGuard(c.guard(sush, append(earlier, r), inDef, inKnown, nil)) {
+		after := func(s []Rule) []Rule { return append(append(append([]Rule{}, foreign...), s...), r) }
+		if !c.runGuard(c.guard(sush, after, def, known, nil), sush) {
 			return 1
 		}
 	}
@@ -438,8 +493,8 @@ func (c *cmd) del(r Rule) int {
 	}
 	if r.Action == Allow && r.Dir == In && c.ssh {
 		def, known := c.policy(In)
-		after := append(append([]Rule{}, foreign...), without1(sush, r)...)
-		if !c.runGuard(c.guard(sush, after, def, known, &r)) {
+		after := func(s []Rule) []Rule { return append(append([]Rule{}, foreign...), without1(s, r)...) }
+		if !c.runGuard(c.guard(sush, after, def, known, &r), sush) {
 			return 1
 		}
 	}
@@ -462,8 +517,8 @@ func (c *cmd) setDefault(pol Policy, d Direction) int {
 		if err != nil {
 			return c.fail(1, "%v", err)
 		}
-		after := append(append([]Rule{}, foreign...), sush...)
-		if !c.runGuard(c.guard(sush, after, PolicyDeny, true, nil)) {
+		after := func(s []Rule) []Rule { return append(append([]Rule{}, foreign...), s...) }
+		if !c.runGuard(c.guard(sush, after, PolicyDeny, true, nil), sush) {
 			return 1
 		}
 	}

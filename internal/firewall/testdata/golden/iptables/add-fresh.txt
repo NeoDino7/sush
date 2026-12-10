@@ -1,7 +1,11 @@
 iptables -N SUSH-INPUT
 iptables -A SUSH-INPUT -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment sush-base -j ACCEPT
 iptables -A SUSH-INPUT -i lo -m comment --comment sush-base -j ACCEPT
-iptables -A SUSH-INPUT -p icmp -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type destination-unreachable -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type time-exceeded -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type parameter-problem -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m icmp --icmp-type echo-request -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p udp -m udp --sport 67 --dport 68 -m comment --comment sush-base -j ACCEPT
 iptables -A INPUT -j SUSH-INPUT
 iptables -A SUSH-INPUT -s 1.1.1.1/32 -p tcp --dport 53 -m comment --comment 'sush: allow in from 1.1.1.1 port 53' -j ACCEPT
 iptables -A SUSH-INPUT -s 1.1.1.1/32 -p udp --dport 53 -m comment --comment 'sush: allow in from 1.1.1.1 port 53' -j ACCEPT

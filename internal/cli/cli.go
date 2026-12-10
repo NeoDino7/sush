@@ -136,9 +136,11 @@ func runFirewall(args []string, o firewall.Options, stdin io.Reader, stdout, std
 	interactive := isTerminal(stdin)
 	ex := runner.Exec{DryRun: o.DryRun, Sudo: os.Geteuid() != 0, Out: stdout}
 	env := firewall.Env{
-		Runner:      ex,
-		Config:      cfg,
-		Getenv:      os.Getenv,
+		Runner: ex,
+		Config: cfg,
+		Getenv: sessionGetenv(os.Getenv, func(k string) string {
+			return detect.ParentEnv("/proc", os.Getpid(), k)
+		}),
 		In:          stdin,
 		Out:         stdout,
 		Err:         stderr,
@@ -184,6 +186,7 @@ func runShell(o firewall.Options, stdin io.Reader, stdout, stderr io.Writer) int
 		Out:      stdout,
 		Err:      stderr,
 		Getenv:   os.Getenv,
+		SelfArgs: optionFlags(o),
 		Dispatch: func(words []string) int {
 			lo, rest, err := SplitGlobalFlags(words)
 			if err != nil {
@@ -204,4 +207,35 @@ func primeSudo(run func(attached bool, argv ...string) error) {
 		return
 	}
 	_ = run(true, "sudo", "-v")
+}
+
+// optionFlags renders options back into the flags SplitGlobalFlags reads.
+func optionFlags(o firewall.Options) []string {
+	var f []string
+	if o.DryRun {
+		f = append(f, "--dry-run")
+	}
+	if o.Temp {
+		f = append(f, "--temp")
+	}
+	if o.Yes {
+		f = append(f, "--yes")
+	}
+	if o.Backend != "" {
+		f = append(f, "--backend", o.Backend)
+	}
+	return f
+}
+
+// sessionGetenv reads the environment, and for SSH_CONNECTION falls back to
+// the ancestors' environments: sudo and su drop it, which would switch the
+// SSH lockout guard off exactly when an admin runs `sudo firewall ...`.
+func sessionGetenv(getenv, parents func(string) string) func(string) string {
+	return func(k string) string {
+		v := getenv(k)
+		if v == "" && k == "SSH_CONNECTION" {
+			v = parents(k)
+		}
+		return v
+	}
 }

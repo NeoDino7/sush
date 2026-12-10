@@ -407,7 +407,7 @@ func (f *Firewalld) Rules() (sush, foreign []Rule, err error) {
 		return nil, nil, err
 	}
 	runtime := f.list(tgt, false)
-	sush = groupRich(runtime, In)
+	sush = f.withTemp(tgt, runtime, In)
 	type pr struct {
 		prio int
 		r    Rule
@@ -424,7 +424,8 @@ func (f *Firewalld) Rules() (sush, foreign []Rule, err error) {
 	}
 	foreign = append(foreign, f.zoneAllows(tgt)...)
 	if versionAtLeast(f.version, 0, 9) && f.policyExists() {
-		sush = append(sush, groupRich(f.list([]string{"--policy", sushPolicy}, false), Out)...)
+		pol := []string{"--policy", sushPolicy}
+		sush = append(sush, f.withTemp(pol, f.list(pol, false), Out)...)
 	}
 	return sush, foreign, nil
 }
@@ -496,4 +497,52 @@ func (f *Firewalld) List() (string, error) {
 		out += "\n" + pol
 	}
 	return out, nil
+}
+
+// withTemp groups a runtime listing into sush rules, marking Temp the ones
+// whose rich rules are not all in the permanent configuration (added with
+// --temp, or a permanent add that failed halfway).
+func (f *Firewalld) withTemp(tgt, runtime []string, dir Direction) []Rule {
+	perm := map[string]bool{}
+	for _, s := range f.list(tgt, true) {
+		perm[s] = true
+	}
+	var out []Rule
+	for _, g := range richGroups(runtime, dir) {
+		for _, s := range g.strs {
+			if !perm[s] {
+				g.rule.Temp = true
+			}
+		}
+		out = append(out, g.rule)
+	}
+	return out
+}
+
+// Promote adds the rich rules of r that exist only at runtime to the
+// permanent configuration, with the same priority.
+func (f *Firewalld) Promote(r Rule) (Plan, error) {
+	tgt, err := f.target(r.Dir)
+	if err != nil {
+		return Plan{}, err
+	}
+	perm := map[string]bool{}
+	for _, s := range f.list(tgt, true) {
+		perm[s] = true
+	}
+	var p Plan
+	for _, g := range richGroups(f.list(tgt, false), r.Dir) {
+		if g.rule.String() != r.String() {
+			continue
+		}
+		for _, s := range g.strs {
+			if !perm[s] {
+				p.Cmds = append(p.Cmds, fwCmd(true, tgt, "--add-rich-rule", s))
+			}
+		}
+	}
+	if len(p.Cmds) == 0 {
+		return p, fmt.Errorf("no runtime-only sush rule %q", r.String())
+	}
+	return p, nil
 }

@@ -81,7 +81,7 @@ func (u *UFW) Add(r Rule, temp bool) (Plan, error) {
 				return Plan{}, fmt.Errorf("ufw already has sush rule %q, which this rule would take over; delete it first", s.String())
 			}
 		}
-		p.Cmds = append(p.Cmds, runner.Cmd{Argv: append(ufwArgv(part), "comment", tag(r))})
+		p.Cmds = append(p.Cmds, runner.Cmd{Argv: append(ufwArgv(part), "comment", tagFor(r, false))})
 	}
 	if !u.active {
 		p.Warnings = append(p.Warnings, "ufw is inactive: the rule is saved but not enforced until ufw is enabled (firewall default deny in enables it)")
@@ -249,3 +249,6 @@ func (u *UFW) Persist() (Plan, error) { return Plan{}, nil }
 func (u *UFW) List() (string, error) {
 	return u.r.Query(runner.Cmd{Argv: []string{"ufw", "status", "numbered"}})
 }
+
+// Promote is never needed: ufw refuses --temp.
+func (u *UFW) Promote(r Rule) (Plan, error) { return Plan{}, errUFWTemp }

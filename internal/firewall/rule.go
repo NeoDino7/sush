@@ -104,6 +104,9 @@ type Rule struct {
 	From, To netip.Prefix
 	Ports    []PortRange
 	Proto    Proto
+	// Temp marks a rule read back from a backend that was added with
+	// --temp. It is not part of the canonical form.
+	Temp bool
 }
 
 // ParseRule parses `<action> [in|out] [from ADDR] [to ADDR] [port PORTS]

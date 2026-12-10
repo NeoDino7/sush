@@ -2,7 +2,12 @@ nft -f - <<'EOF'
 add chain inet filter sush_in
 add rule inet filter sush_in ct state established,related accept comment "sush-base"
 add rule inet filter sush_in iif lo accept comment "sush-base"
-add rule inet filter sush_in meta l4proto { icmp, ipv6-icmp } accept comment "sush-base"
+add rule inet filter sush_in icmp type { destination-unreachable, time-exceeded, parameter-problem, echo-request } accept comment "sush-base"
+add rule inet filter sush_in icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request } accept comment "sush-base"
+add rule inet filter sush_in ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept comment "sush-base"
+add rule inet filter sush_in ip6 saddr fe80::/10 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, mld2-listener-report } accept comment "sush-base"
+add rule inet filter sush_in udp sport 67 udp dport 68 accept comment "sush-base"
+add rule inet filter sush_in ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept comment "sush-base"
 insert rule inet filter input position 10 jump sush_in
 add rule inet filter sush_in meta l4proto { tcp, udp } th dport 80 accept comment "sush: allow in port 80"
 EOF
