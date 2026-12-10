@@ -1,0 +1,159 @@
+// Package cli is sush's entry point: argv[0] dispatch, global flags and
+// the wiring of the real runner, config and host facts.
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/NeoDino7/sush/internal/config"
+	"github.com/NeoDino7/sush/internal/detect"
+	"github.com/NeoDino7/sush/internal/firewall"
+	"github.com/NeoDino7/sush/internal/runner"
+)
+
+// Version is set at build time with -ldflags "-X .../cli.Version=...".
+var Version = "dev"
+
+const usage = `sush: one command language for the firewall tools on Arch, Debian and RHEL.
+
+usage:
+  sush                  open the sush> prompt
+  sush firewall ...     run a firewall command (sush firewall help)
+  sush --version
+
+A symlink named firewall runs "sush firewall".
+`
+
+// SplitGlobalFlags pulls --dry-run, --temp, --yes and --backend X (or
+// --backend=X) out of args, wherever they are. Any other --flag is an
+// error, except --help and --version, which stay in the rest.
+func SplitGlobalFlags(args []string) (firewall.Options, []string, error) {
+	var o firewall.Options
+	rest := []string{}
+	setBackend := func(v string) error {
+		for _, b := range config.BackendValues {
+			if v == b {
+				o.Backend = v
+				return nil
+			}
+		}
+		return fmt.Errorf("--backend %q is not one of %s", v, strings.Join(config.BackendValues, ", "))
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--dry-run":
+			o.DryRun = true
+		case a == "--temp":
+			o.Temp = true
+		case a == "--yes":
+			o.Yes = true
+		case a == "--backend":
+			if i+1 >= len(args) {
+				return o, nil, fmt.Errorf("--backend needs a value: %s", strings.Join(config.BackendValues, ", "))
+			}
+			i++
+			if err := setBackend(args[i]); err != nil {
+				return o, nil, err
+			}
+		case strings.HasPrefix(a, "--backend="):
+			if err := setBackend(strings.TrimPrefix(a, "--backend=")); err != nil {
+				return o, nil, err
+			}
+		case a == "--help" || a == "--version":
+			rest = append(rest, a)
+		case strings.HasPrefix(a, "--"):
+			return o, nil, fmt.Errorf("unknown flag %q (known: --dry-run, --temp, --yes, --backend)", a)
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return o, rest, nil
+}
+
+// Main runs sush and returns the exit code.
+func Main(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var args []string
+	if len(argv) > 1 {
+		args = argv[1:]
+	}
+	if len(argv) > 0 && filepath.Base(argv[0]) == "firewall" {
+		args = append([]string{"firewall"}, args...)
+	}
+	o, rest, err := SplitGlobalFlags(args)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if len(rest) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch rest[0] {
+	case "firewall":
+		return runFirewall(rest[1:], o, stdin, stdout, stderr)
+	case "--version", "version":
+		fmt.Fprintf(stdout, "sush %s\n", Version)
+		return 0
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+	fmt.Fprintf(stderr, "unknown command %q; sush knows: firewall\n", rest[0])
+	return 2
+}
+
+func configPath() string {
+	if p := os.Getenv("SUSH_CONFIG"); p != "" {
+		return p
+	}
+	return config.DefaultPath
+}
+
+func osRelease() string {
+	for _, p := range []string{"/etc/os-release", "/usr/lib/os-release"} {
+		if b, err := os.ReadFile(p); err == nil {
+			return string(b)
+		}
+	}
+	return ""
+}
+
+func runFirewall(args []string, o firewall.Options, stdin io.Reader, stdout, stderr io.Writer) int {
+	cfg, warns, err := config.Load(configPath())
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	for _, w := range warns {
+		fmt.Fprintln(stderr, "warning: "+w)
+	}
+	interactive := isTerminal(stdin)
+	ex := runner.Exec{DryRun: o.DryRun, Sudo: os.Geteuid() != 0, Out: stdout}
+	env := firewall.Env{
+		Runner:      ex,
+		Config:      cfg,
+		Getenv:      os.Getenv,
+		In:          stdin,
+		Out:         stdout,
+		Err:         stderr,
+		Interactive: interactive,
+		Gather: func() detect.Facts {
+			if ex.Sudo && interactive {
+				// One password prompt up front; the probes then use sudo -n.
+				// On failure the probes fail too and Problems says why.
+				c := exec.Command("sudo", "-v")
+				c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
+				_ = c.Run()
+			}
+			look := func(n string) bool { _, ok := runner.LookBin(n); return ok }
+			return detect.Gather(ex, look, osRelease())
+		},
+	}
+	return firewall.Run(args, o, env)
+}
