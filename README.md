@@ -47,15 +47,19 @@ firewall help
   as 2). A port without `proto` means tcp and udp.
 - `deny` drops packets silently, `reject` answers with an error.
 - `delete` takes the rule exactly as it was added (`firewall list` shows it).
-- `default deny in` keeps loopback, established connections and essential
-  ICMP open.
+- On nft and iptables, `default deny in` keeps loopback, established
+  connections, essential ICMP and ICMPv6 (errors, ping, IPv6 neighbor
+  discovery, multicast listener messages from link-local addresses) and DHCP
+  client replies open, like ufw's defaults; `default deny out` keeps
+  loopback, ICMP and DHCP client requests open. ufw and firewalld keep their
+  own defaults.
 
 Flags, anywhere on the line:
 
 | Flag | Meaning |
 |---|---|
 | `--dry-run` | print the native commands, change nothing |
-| `--temp` | runtime only: gone after a reboot or a firewall reload |
+| `--temp` | runtime only: gone after a reboot or a firewall reload, even when a later permanent change is saved |
 | `--yes` | answer the SSH lockout prompt with yes (see below) |
 | `--backend NAME` | `auto`, `ask`, `ufw`, `firewalld`, `nft` or `iptables` |
 
@@ -64,6 +68,8 @@ Flags, anywhere on the line:
 Firewall lines run in sush; `cd`, `export`, `exit` and `help` are built in;
 every other line runs in your `$SHELL` with the terminal attached, so vim and
 top work. Aliases and functions from your shell's rc files are not loaded.
+It is not a login shell and has no `-c`: use it interactively, and your usual
+shell everywhere else.
 Flags given to `sush` itself (`sush --dry-run`) apply to every line.
 
 ## One rule, four backends
@@ -136,7 +142,16 @@ why, and the default policy in each direction.
   sush rules. sush rules go after them but before a trailing catch-all
   drop or reject, so an allow still works.
 - sush warns when a new rule can never match because an earlier rule
-  already covers it, and it does nothing when the rule already exists.
+  already covers it, and when an earlier rule with a different action
+  decides part of its traffic (`deny in from 5.5.5.5 port 22` after an
+  existing `tcp dport 22 accept` still drops 5.5.5.5's udp, not its ssh).
+  It weighs its own rules and the machine's simple rules that run before
+  its chain: addresses, tcp/udp ports, accept/drop/reject. Rules with
+  interfaces, connection states, named sets, negation or rate limits are
+  not read, so a conflict with one of them goes unreported.
+- A rule that already exists is not added again (the save step runs again,
+  in case it failed before). A rule that already exists only for this boot
+  (`--temp`) is made permanent in place when you repeat it without `--temp`.
 - An `allow` on a machine where nothing drops traffic changes nothing; sush
   says so and names `firewall default deny in`.
 
@@ -151,7 +166,10 @@ Per backend:
 
 On firewalld, zone services such as `ssh` are evaluated before sush rules,
 so `deny in port 22` does nothing while the zone allows the ssh service;
-sush warns about it.
+sush warns about it. Inbound rules go into the default zone only: when
+other zones are active (an interface or a source bound to them), sush
+says so, because traffic firewalld puts in those zones never sees the
+rules.
 
 ## SSH lockout guard
 
@@ -169,6 +187,12 @@ That rule is a normal sush rule: it shows in `firewall list` and can be
 deleted. `--yes` accepts the offer without asking. Without a terminal and
 without `--yes`, sush refuses the change.
 
+The guard also works through `sudo` and `su`, which drop
+`$SSH_CONNECTION`: sush then reads it from the processes that started it.
+A permanent change is checked twice, as the firewall is now and as it will
+be after a reboot, when `--temp` rules are gone; a `--temp` copy of the
+session rule is then made permanent instead of being added again.
+
 ## Persistence
 
 Changes are permanent unless `--temp` is given.
@@ -178,10 +202,23 @@ Changes are permanent unless `--temp` is given.
 | ufw | ufw saves every change itself (`--temp` is refused) |
 | firewalld | each change is made at runtime and with `--permanent` |
 | nft | sush's tables are saved to `/etc/sush/sush.nft`, and one `include "/etc/sush/sush.nft"` line is added to `/etc/nftables.conf` (Arch, Debian) or `/etc/sysconfig/nftables.conf` (RHEL); `nftables.service` is enabled |
-| iptables | Debian: `netfilter-persistent save` (package iptables-persistent); RHEL: `iptables-save` to `/etc/sysconfig/iptables` and `ip6tables` (package iptables-services); Arch: `/etc/iptables/iptables.rules` and `ip6tables.rules`, services enabled |
+| iptables | Debian: `iptables-save` to `/etc/iptables/rules.v4` and `rules.v6`, the files iptables-persistent loads at boot; RHEL: `iptables-save` to `/etc/sysconfig/iptables` and `ip6tables` (package iptables-services); Arch: `/etc/iptables/iptables.rules` and `ip6tables.rules`, services enabled |
 
 When the persistence package is missing, sush says the rule lasts only
 until reboot and names the package to install.
+
+Rules added with `--temp` are tagged `sush-temp` (on firewalld: added at
+runtime only) and every save leaves them out, so they are gone after a
+reboot even when a later permanent change is saved. `default` takes no
+`--temp` on nft and iptables, whose save step writes the live default
+policy, nor on firewalld, which sets it only permanently.
+
+When sush's chains live in a table the machine already had (Arch's stock
+`table inet filter`), sush saves that whole table, and the include at the
+end of `nftables.conf` replaces the table as written above it, at boot and
+on `nft -f`. sush says so the first time. From then on, change that table
+live and run a firewall command to save it, or delete `/etc/sush/sush.nft`
+to go back to the file.
 
 ## Limits
 

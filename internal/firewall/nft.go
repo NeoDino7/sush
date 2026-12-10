@@ -419,6 +419,17 @@ func (n *Nft) Persist() (Plan, error) {
 		{Argv: []string{"mkdir", "-p", "/etc/sush"}},
 		{Argv: []string{"tee", nftSnapshot}, Stdin: snap.String()},
 	}}
+	// A host table is saved whole, and the include runs last: from now on
+	// the snapshot, not the config file, defines that table.
+	saved, _ := n.r.Query(runner.Cmd{Argv: []string{"cat", nftSnapshot}})
+	for _, t := range tables {
+		if t != "inet sush" && !strings.Contains(saved, "table "+t+"\n") {
+			p.Warnings = append(p.Warnings, fmt.Sprintf(
+				"%s now holds the whole table %s and %s loads it last, so it replaces that table as written in %s (at boot and on nft -f): "+
+					"change the table live and run a firewall command to save it, or delete %s to go back to the file",
+				nftSnapshot, t, conf, conf, nftSnapshot))
+		}
+	}
 	// A missing config file reads as empty: tee -a creates it.
 	cur, _ := n.r.Query(runner.Cmd{Argv: []string{"cat", conf}})
 	if !strings.Contains(cur, nftInclude) {

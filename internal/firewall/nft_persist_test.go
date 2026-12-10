@@ -132,3 +132,36 @@ func TestNftPersistEnablesServiceOnlyWhenNeeded(t *testing.T) {
 		t.Fatalf("already enabled: %q", got)
 	}
 }
+
+// In a host table, sush saves the whole table: the snapshot, loaded last,
+// replaces that table as written in nftables.conf. Say so the first time.
+func TestNftPersistWarnsWhenHostTableFirstSaved(t *testing.T) {
+	js := withObjects(nftFixture(t, "arch-stock"), `{"chain": {"family": "inet", "table": "filter", "name": "sush_in", "handle": 40}}`)
+	responses := map[string]string{
+		nftList:                         js,
+		"nft -s list table inet filter": "table inet filter {\n}\n",
+		"cat /etc/nftables.conf":        "destroy table inet filter\ntable inet filter {\n}\n",
+	}
+	p, err := NewNft(fakeWith(responses), detect.Arch, false).Persist()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "/etc/sush/sush.nft now holds the whole table inet filter and /etc/nftables.conf loads it last"
+	if !strings.Contains(strings.Join(p.Warnings, "\n"), want) {
+		t.Fatalf("warnings %q", p.Warnings)
+	}
+
+	responses["cat /etc/sush/sush.nft"] = "table inet filter\ndelete table inet filter\ntable inet filter {\n}\n"
+	p, _ = NewNft(fakeWith(responses), detect.Arch, false).Persist()
+	if len(p.Warnings) != 0 {
+		t.Fatalf("already saved before: %q", p.Warnings)
+	}
+
+	p, _ = NewNft(fakeWith(map[string]string{
+		nftList:                       nftFixture(t, "sush-own"),
+		"nft -s list table inet sush": "table inet sush {\n}\n",
+	}), detect.Debian, false).Persist()
+	if len(p.Warnings) != 0 {
+		t.Fatalf("sush's own table replaces nothing of the user's: %q", p.Warnings)
+	}
+}
