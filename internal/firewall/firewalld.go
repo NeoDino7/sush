@@ -303,7 +303,7 @@ func (f *Firewalld) Add(r Rule, temp bool) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	var p Plan
+	p := Plan{Warnings: f.zoneWarnings(tgt)}
 	if r.Dir == Out && !f.policyExists() {
 		p.Cmds = append(p.Cmds, policySetup(true)...)
 		p.Warnings = append(p.Warnings, reloadNote)
@@ -478,6 +478,7 @@ func (f *Firewalld) SetDefault(pol Policy, d Direction, temp bool) (Plan, error)
 	}
 	p.Cmds = append(p.Cmds, fwCmd(true, tgt, "--set-target", target), runner.Cmd{Argv: []string{"firewall-cmd", "--reload"}})
 	p.Warnings = append(p.Warnings, reloadNote)
+	p.Warnings = append(p.Warnings, f.zoneWarnings(tgt)...)
 	return p, nil
 }
 
@@ -545,4 +546,47 @@ func (f *Firewalld) Promote(r Rule) (Plan, error) {
 		return p, fmt.Errorf("no runtime-only sush rule %q", r.String())
 	}
 	return p, nil
+}
+
+// zoneWarnings warns, for a zone target, when other zones are active:
+// traffic firewalld puts there (by interface or source) never sees rules
+// added to the default zone.
+func (f *Firewalld) zoneWarnings(tgt []string) []string {
+	if len(tgt) != 2 || tgt[0] != "--zone" {
+		return nil
+	}
+	out, err := f.q("--get-active-zones")
+	if err != nil {
+		return nil
+	}
+	def := tgt[1]
+	var others []string
+	zone, binds := "", []string(nil)
+	flush := func() {
+		if zone == "" || zone == def {
+			return
+		}
+		s := zone
+		if len(binds) > 0 {
+			s += " (" + strings.Join(binds, "; ") + ")"
+		}
+		others = append(others, s)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		switch {
+		case strings.TrimSpace(l) == "":
+		case l[0] != ' ' && l[0] != '\t':
+			flush()
+			// The first word: firewalld 2 appends "(default)".
+			zone, binds = strings.Fields(l)[0], nil
+		default:
+			binds = append(binds, strings.TrimSpace(l))
+		}
+	}
+	flush()
+	if len(others) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("zones besides the default zone %s are active: %s; sush rules apply only to traffic in %s",
+		def, strings.Join(others, ", "), def)}
 }

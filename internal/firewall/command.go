@@ -459,6 +459,8 @@ func (c *cmd) add(r Rule) int {
 	earlier := append(append([]Rule{}, foreign...), sush...)
 	if x, ok := Shadowing(earlier, r); ok {
 		c.warn("this rule never matches: earlier rule %q already covers it", x.String())
+	} else if x, ok := PartlyDecided(earlier, r); ok {
+		c.warn("earlier rule %q already decides part of the traffic this rule matches", x.String())
 	}
 	def, known := c.policy(r.Dir)
 	if r.Action == Allow && known && def == PolicyAllow {

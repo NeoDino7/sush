@@ -250,3 +250,27 @@ func TestFirewalldSetDefault(t *testing.T) {
 		t.Fatalf("reload warning missing: %q", p.Warnings)
 	}
 }
+
+// Rich rules go into the default zone only; traffic firewalld puts in
+// another active zone (by interface or source) never sees them.
+func TestFirewalldWarnsAboutOtherActiveZones(t *testing.T) {
+	f := fwdFake(t, "", "", "")
+	f.Responses["firewall-cmd --get-active-zones"] = runner.Response{Out: "internal\n  interfaces: lo\npublic\n  interfaces: eth0\ntrusted\n  sources: 10.0.0.0/8\n"}
+	fw := NewFirewalld(f, "1.3.4")
+	want := "zones besides the default zone public are active: internal (interfaces: lo), trusted (sources: 10.0.0.0/8); sush rules apply only to traffic in public"
+	p, err := fw.Add(mustRule(t, "allow in port 80"), false)
+	if err != nil || !strings.Contains(strings.Join(p.Warnings, "\n"), want) {
+		t.Fatalf("add: %q %v", p.Warnings, err)
+	}
+	p, err = fw.SetDefault(PolicyDeny, In, false)
+	if err != nil || !strings.Contains(strings.Join(p.Warnings, "\n"), want) {
+		t.Fatalf("default: %q %v", p.Warnings, err)
+	}
+
+	// firewalld 2.x marks the default zone; only the default active: quiet.
+	f.Responses["firewall-cmd --get-active-zones"] = runner.Response{Out: "public (default)\n  interfaces: eth0\n"}
+	p, _ = fw.Add(mustRule(t, "allow in port 80"), false)
+	if strings.Contains(strings.Join(p.Warnings, "\n"), "zones besides") {
+		t.Fatalf("only the default zone is active: %q", p.Warnings)
+	}
+}

@@ -321,7 +321,7 @@ func (n *Nft) Rules() (sush, foreign []Rule, err error) {
 			sush = append(sush, r)
 		}
 	}
-	return sush, nil, nil
+	return sush, append(nftForeign(rs, In), nftForeign(rs, Out)...), nil
 }
 
 func (n *Nft) Default(d Direction) (Policy, error) {

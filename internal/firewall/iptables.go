@@ -246,7 +246,18 @@ func (t *Iptables) Rules() (sush, foreign []Rule, err error) {
 			}
 		}
 	}
-	return sush, nil, nil
+	fseen := map[string]bool{}
+	for _, d := range []Direction{In, Out} {
+		for _, bin := range t.all() {
+			for _, r := range t.foreign(bin, d) {
+				if !fseen[r.String()] {
+					fseen[r.String()] = true
+					foreign = append(foreign, r)
+				}
+			}
+		}
+	}
+	return sush, foreign, nil
 }
 
 func (t *Iptables) Delete(r Rule, temp bool) (Plan, error) {

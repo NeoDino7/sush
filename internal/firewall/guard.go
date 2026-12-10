@@ -105,3 +105,14 @@ func Shadowing(earlier []Rule, r Rule) (Rule, bool) {
 	}
 	return Rule{}, false
 }
+
+// PartlyDecided returns the first earlier rule with a different action that
+// matches part of what r matches: that part never reaches r.
+func PartlyDecided(earlier []Rule, r Rule) (Rule, bool) {
+	for _, e := range earlier {
+		if e.Action != r.Action && e.Intersects(r) {
+			return e, true
+		}
+	}
+	return Rule{}, false
+}

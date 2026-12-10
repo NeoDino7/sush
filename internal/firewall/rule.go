@@ -415,3 +415,40 @@ func rangeIn(p PortRange, merged []PortRange) bool {
 	}
 	return false
 }
+
+// Intersects reports whether some packet matches both r and o.
+func (r Rule) Intersects(o Rule) bool {
+	if r.Dir != o.Dir {
+		return false
+	}
+	if !prefixesOverlap(r.From, o.From) || !prefixesOverlap(r.To, o.To) {
+		return false
+	}
+	if rf, of := r.Family(), o.Family(); rf != AnyFamily && of != AnyFamily && rf != of {
+		return false
+	}
+	if rl4, ol4 := r.L4(), o.L4(); rl4 != nil && ol4 != nil {
+		common := false
+		for _, p := range rl4 {
+			common = common || contains(ol4, p)
+		}
+		if !common {
+			return false
+		}
+	}
+	if len(r.Ports) == 0 || len(o.Ports) == 0 {
+		return true
+	}
+	for _, a := range r.Ports {
+		for _, b := range o.Ports {
+			if a.Lo <= b.Hi && b.Lo <= a.Hi {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func prefixesOverlap(a, b netip.Prefix) bool {
+	return !a.IsValid() || !b.IsValid() || a.Overlaps(b)
+}
