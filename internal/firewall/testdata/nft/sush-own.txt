@@ -1,0 +1,23 @@
+table inet sush { # handle 1
+	chain sush_in { # handle 1
+		ct state established,related accept comment "sush-base" # handle 2
+		iif "lo" accept comment "sush-base" # handle 3
+		meta l4proto { icmp, ipv6-icmp } accept comment "sush-base" # handle 5
+	}
+
+	chain input { # handle 6
+		type filter hook input priority filter + 10; policy accept;
+		jump sush_in # handle 7
+	}
+
+	chain sush_out { # handle 8
+		ct state established,related accept comment "sush-base" # handle 9
+		oif "lo" accept comment "sush-base" # handle 10
+		meta l4proto { icmp, ipv6-icmp } accept comment "sush-base" # handle 12
+	}
+
+	chain output { # handle 13
+		type filter hook output priority filter + 10; policy accept;
+		jump sush_out # handle 14
+	}
+}

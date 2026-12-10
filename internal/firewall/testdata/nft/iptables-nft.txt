@@ -1,0 +1,7 @@
+table ip filter { # handle 1
+	chain INPUT { # handle 1
+		type filter hook input priority filter; policy accept;
+		tcp dport 22 counter packets 0 bytes 0 accept # handle 2
+		counter packets 0 bytes 0 reject # handle 3
+	}
+}

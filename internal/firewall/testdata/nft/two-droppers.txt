@@ -1,0 +1,21 @@
+table inet filter { # handle 1
+	chain input { # handle 1
+		type filter hook input priority filter; policy drop;
+		ct state invalid drop comment "early drop of invalid connections" # handle 3
+		ct state { established, related } accept comment "allow tracked connections" # handle 5
+		iif "lo" accept comment "allow from loopback" # handle 6
+		meta l4proto { icmp, ipv6-icmp } accept comment "allow icmp" # handle 8
+		tcp dport 22 accept comment "allow sshd" # handle 9
+		meta pkttype host limit rate 5/second burst 5 packets counter packets 0 bytes 0 reject with icmpx admin-prohibited # handle 10
+		counter packets 0 bytes 0 # handle 11
+	}
+
+	chain forward { # handle 2
+		type filter hook forward priority filter; policy drop;
+	}
+}
+table inet other { # handle 2
+	chain input { # handle 1
+		type filter hook input priority filter; policy drop;
+	}
+}
