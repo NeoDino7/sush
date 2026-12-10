@@ -14,6 +14,7 @@ import (
 	"github.com/NeoDino7/sush/internal/detect"
 	"github.com/NeoDino7/sush/internal/firewall"
 	"github.com/NeoDino7/sush/internal/runner"
+	"github.com/NeoDino7/sush/internal/shell"
 )
 
 // Version is set at build time with -ldflags "-X .../cli.Version=...".
@@ -22,7 +23,7 @@ var Version = "dev"
 const usage = `sush: one command language for the firewall tools on Arch, Debian and RHEL.
 
 usage:
-  sush                  open the sush> prompt
+  sush [flags]          open the sush> prompt (flags apply to every line)
   sush firewall ...     run a firewall command (sush firewall help)
   sush --version
 
@@ -91,8 +92,7 @@ func Main(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(rest) == 0 {
-		fmt.Fprint(stderr, usage)
-		return 2
+		return runShell(o, stdin, stdout, stderr)
 	}
 	switch rest[0] {
 	case "firewall":
@@ -145,15 +145,63 @@ func runFirewall(args []string, o firewall.Options, stdin io.Reader, stdout, std
 		Interactive: interactive,
 		Gather: func() detect.Facts {
 			if ex.Sudo && interactive {
-				// One password prompt up front; the probes then use sudo -n.
-				// On failure the probes fail too and Problems says why.
-				c := exec.Command("sudo", "-v")
-				c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
-				_ = c.Run()
+				primeSudo(func(attached bool, argv ...string) error {
+					c := exec.Command(argv[0], argv[1:]...)
+					if attached {
+						c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
+					}
+					return c.Run()
+				})
 			}
 			look := func(n string) bool { _, ok := runner.LookBin(n); return ok }
 			return detect.Gather(ex, look, osRelease())
 		},
 	}
 	return firewall.Run(args, o, env)
+}
+
+// mergeOptions combines the flags given to sush itself with those on one
+// shell line: switches add up, a line's --backend wins.
+func mergeOptions(outer, line firewall.Options) firewall.Options {
+	m := firewall.Options{
+		DryRun:  outer.DryRun || line.DryRun,
+		Temp:    outer.Temp || line.Temp,
+		Yes:     outer.Yes || line.Yes,
+		Backend: outer.Backend,
+	}
+	if line.Backend != "" {
+		m.Backend = line.Backend
+	}
+	return m
+}
+
+// runShell opens the sush> prompt. Flags given to sush itself apply to
+// every firewall line.
+func runShell(o firewall.Options, stdin io.Reader, stdout, stderr io.Writer) int {
+	s := &shell.Shell{
+		Families: []string{"firewall"},
+		In:       stdin,
+		Out:      stdout,
+		Err:      stderr,
+		Getenv:   os.Getenv,
+		Dispatch: func(words []string) int {
+			lo, rest, err := SplitGlobalFlags(words)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 2
+			}
+			return runFirewall(rest[1:], mergeOptions(o, lo), stdin, stdout, stderr)
+		},
+	}
+	return shell.Run(s, isTerminal(stdin))
+}
+
+// primeSudo makes the probes' `sudo -n` work: when sudo already runs
+// without a password nothing is asked, otherwise `sudo -v` asks once with
+// the terminal attached. On failure the probes fail and Problems says why.
+func primeSudo(run func(attached bool, argv ...string) error) {
+	if run(false, "sudo", "-n", "true") == nil {
+		return
+	}
+	_ = run(true, "sudo", "-v")
 }

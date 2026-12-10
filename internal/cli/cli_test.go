@@ -82,3 +82,54 @@ func TestInteractiveNeedsATerminal(t *testing.T) {
 		t.Fatal("a plain reader is not a terminal")
 	}
 }
+
+func TestMainNoArgsOpensShell(t *testing.T) {
+	t.Setenv("SUSH_CONFIG", filepath.Join(t.TempDir(), "none"))
+	var out, errb bytes.Buffer
+	in := strings.NewReader("firewall help\nfirewall --bogus\nsush --version\nexit 4\n")
+	code := Main([]string{"sush"}, in, &out, &errb)
+	if code != 4 {
+		t.Fatalf("exit %d err %q", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "firewall allow|deny|reject") {
+		t.Errorf("out %q", out.String())
+	}
+	if !strings.Contains(errb.String(), "--bogus") {
+		t.Errorf("per-line flags are parsed: err %q", errb.String())
+	}
+}
+
+func TestMergeOptions(t *testing.T) {
+	outer := firewall.Options{DryRun: true, Backend: "nft"}
+	got := mergeOptions(outer, firewall.Options{Yes: true, Backend: "ufw"})
+	if got != (firewall.Options{DryRun: true, Yes: true, Backend: "ufw"}) {
+		t.Fatalf("got %+v", got)
+	}
+	if got := mergeOptions(outer, firewall.Options{}); got != outer {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestPrimeSudoSkipsPromptWhenNotNeeded(t *testing.T) {
+	var calls []string
+	ok := func(interactive bool, argv ...string) error {
+		calls = append(calls, strings.Join(argv, " "))
+		return nil
+	}
+	primeSudo(ok)
+	if !reflect.DeepEqual(calls, []string{"sudo -n true"}) {
+		t.Fatalf("calls %q", calls)
+	}
+	calls = nil
+	needsPassword := func(interactive bool, argv ...string) error {
+		calls = append(calls, strings.Join(argv, " "))
+		if !interactive {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	primeSudo(needsPassword)
+	if !reflect.DeepEqual(calls, []string{"sudo -n true", "sudo -v"}) {
+		t.Fatalf("calls %q", calls)
+	}
+}
