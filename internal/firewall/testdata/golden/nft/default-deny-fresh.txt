@@ -1,0 +1,10 @@
+nft -f - <<'EOF'
+add table inet sush
+add chain inet sush sush_in
+add rule inet sush sush_in ct state established,related accept comment "sush-base"
+add rule inet sush sush_in iif lo accept comment "sush-base"
+add rule inet sush sush_in meta l4proto { icmp, ipv6-icmp } accept comment "sush-base"
+add chain inet sush input { type filter hook input priority 10; policy accept; }
+add rule inet sush input jump sush_in
+chain inet sush input { policy drop; }
+EOF

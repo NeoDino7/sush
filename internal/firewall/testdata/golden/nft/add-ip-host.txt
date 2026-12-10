@@ -1,0 +1,9 @@
+nft -f - <<'EOF'
+add chain ip fw sush_in
+add rule ip fw sush_in ct state established,related accept comment "sush-base"
+add rule ip fw sush_in iif lo accept comment "sush-base"
+add rule ip fw sush_in meta l4proto icmp accept comment "sush-base"
+add rule ip fw in jump sush_in
+add rule ip fw sush_in tcp dport 22 accept comment "sush: allow in port 22 proto tcp"
+EOF
+# warning: table ip fw only sees IPv4: this rule applies to IPv4 only

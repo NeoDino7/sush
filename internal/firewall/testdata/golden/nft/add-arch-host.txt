@@ -1,0 +1,8 @@
+nft -f - <<'EOF'
+add chain inet filter sush_in
+add rule inet filter sush_in ct state established,related accept comment "sush-base"
+add rule inet filter sush_in iif lo accept comment "sush-base"
+add rule inet filter sush_in meta l4proto { icmp, ipv6-icmp } accept comment "sush-base"
+insert rule inet filter input position 10 jump sush_in
+add rule inet filter sush_in meta l4proto { tcp, udp } th dport 80 accept comment "sush: allow in port 80"
+EOF
