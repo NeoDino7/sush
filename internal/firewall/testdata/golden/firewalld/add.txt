@@ -1,0 +1,4 @@
+firewall-cmd --zone public --add-rich-rule 'rule priority="1005" port port="53" protocol="tcp" accept'
+firewall-cmd --zone public --add-rich-rule 'rule priority="1005" port port="53" protocol="udp" accept'
+firewall-cmd --permanent --zone public --add-rich-rule 'rule priority="1005" port port="53" protocol="tcp" accept'
+firewall-cmd --permanent --zone public --add-rich-rule 'rule priority="1005" port port="53" protocol="udp" accept'

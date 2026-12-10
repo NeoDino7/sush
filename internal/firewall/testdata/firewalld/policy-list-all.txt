@@ -1,0 +1,14 @@
+sush-out (active)
+  priority: -1
+  target: CONTINUE
+  ingress-zones: HOST
+  egress-zones: ANY
+  services: 
+  ports: 
+  protocols: 
+  masquerade: no
+  forward-ports: 
+  source-ports: 
+  icmp-blocks: 
+  rich rules: 
+	rule priority="1000" family="ipv4" destination address="9.9.9.9" port port="53" protocol="udp" drop

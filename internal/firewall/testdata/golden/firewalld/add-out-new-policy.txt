@@ -1,0 +1,7 @@
+firewall-cmd --permanent --new-policy sush-out
+firewall-cmd --permanent --policy sush-out --add-ingress-zone HOST
+firewall-cmd --permanent --policy sush-out --add-egress-zone ANY
+firewall-cmd --reload
+firewall-cmd --policy sush-out --add-rich-rule 'rule priority="1000" family="ipv4" destination address="9.9.9.9" port port="53" protocol="udp" drop'
+firewall-cmd --permanent --policy sush-out --add-rich-rule 'rule priority="1000" family="ipv4" destination address="9.9.9.9" port port="53" protocol="udp" drop'
+# warning: firewalld reload drops rules added with --temp

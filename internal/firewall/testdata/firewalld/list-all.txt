@@ -1,0 +1,22 @@
+public (active)
+  target: default
+  icmp-block-inversion: no
+  interfaces: eth0
+  sources: 
+  services: cockpit dhcpv6-client ssh
+  ports: 
+  protocols: 
+  forward: yes
+  masquerade: no
+  forward-ports: 
+  source-ports: 
+  icmp-blocks: 
+  rich rules: 
+	rule priority="-10" family="ipv4" source address="9.9.9.9" accept
+	rule family="ipv4" source address="5.5.5.5" drop
+	rule priority="1000" family="ipv4" source address="1.1.1.1" port port="53" protocol="udp" accept
+	rule priority="1000" family="ipv4" source address="1.1.1.1" port port="53" protocol="tcp" accept
+	rule priority="1001" port port="80" protocol="tcp" drop
+	rule priority="1002" port port="8000-8100" protocol="udp" reject
+	rule priority="1003" family="ipv6" destination address="2001:db8::/32" reject
+	rule priority="1004" protocol value="udp" accept

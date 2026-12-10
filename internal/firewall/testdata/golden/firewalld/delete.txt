@@ -1,0 +1,4 @@
+firewall-cmd --zone public --remove-rich-rule 'rule priority="1000" family="ipv4" source address="1.1.1.1" port port="53" protocol="tcp" accept'
+firewall-cmd --zone public --remove-rich-rule 'rule priority="1000" family="ipv4" source address="1.1.1.1" port port="53" protocol="udp" accept'
+firewall-cmd --permanent --zone public --remove-rich-rule 'rule priority="1000" family="ipv4" source address="1.1.1.1" port port="53" protocol="tcp" accept'
+firewall-cmd --permanent --zone public --remove-rich-rule 'rule priority="1000" family="ipv4" source address="1.1.1.1" port port="53" protocol="udp" accept'
