@@ -1,0 +1,6 @@
+-N SUSH-OUTPUT
+-A SUSH-OUTPUT -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment sush-base -j ACCEPT
+-A SUSH-OUTPUT -o lo -m comment --comment sush-base -j ACCEPT
+-A SUSH-OUTPUT -p icmp -m comment --comment sush-base -j ACCEPT
+-A SUSH-OUTPUT -d 10.0.0.0/8 -p tcp -m multiport --dports 80,443 -m comment --comment "sush: deny out to 10.0.0.0/8 port 80,443" -j DROP
+-A SUSH-OUTPUT -d 10.0.0.0/8 -p udp -m multiport --dports 80,443 -m comment --comment "sush: deny out to 10.0.0.0/8 port 80,443" -j DROP

@@ -1,0 +1,14 @@
+iptables -N SUSH-INPUT
+iptables -A SUSH-INPUT -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -i lo -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m comment --comment sush-base -j ACCEPT
+iptables -A INPUT -j SUSH-INPUT
+iptables -A SUSH-INPUT -p tcp --dport 23 -m comment --comment 'sush: deny in port 23' -j DROP
+iptables -A SUSH-INPUT -p udp --dport 23 -m comment --comment 'sush: deny in port 23' -j DROP
+ip6tables -N SUSH-INPUT
+ip6tables -A SUSH-INPUT -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -i lo -m comment --comment sush-base -j ACCEPT
+ip6tables -A SUSH-INPUT -p ipv6-icmp -m comment --comment sush-base -j ACCEPT
+ip6tables -A INPUT -j SUSH-INPUT
+ip6tables -A SUSH-INPUT -p tcp --dport 23 -m comment --comment 'sush: deny in port 23' -j DROP
+ip6tables -A SUSH-INPUT -p udp --dport 23 -m comment --comment 'sush: deny in port 23' -j DROP

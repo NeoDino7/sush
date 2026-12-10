@@ -1,0 +1,7 @@
+iptables -N SUSH-INPUT
+iptables -A SUSH-INPUT -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -i lo -m comment --comment sush-base -j ACCEPT
+iptables -A SUSH-INPUT -p icmp -m comment --comment sush-base -j ACCEPT
+iptables -A INPUT -j SUSH-INPUT
+iptables -A SUSH-INPUT -s 1.1.1.1/32 -p tcp --dport 53 -m comment --comment 'sush: allow in from 1.1.1.1 port 53' -j ACCEPT
+iptables -A SUSH-INPUT -s 1.1.1.1/32 -p udp --dport 53 -m comment --comment 'sush: allow in from 1.1.1.1 port 53' -j ACCEPT

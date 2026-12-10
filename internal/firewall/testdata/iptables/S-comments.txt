@@ -1,0 +1,14 @@
+-N CMT
+-A CMT -m comment --comment nospace -j ACCEPT
+-A CMT -m comment --comment sush-base -j ACCEPT
+-A CMT -m comment --comment "sush:nospace" -j ACCEPT
+-A CMT -m comment --comment "with space" -j ACCEPT
+-A CMT -m comment --comment "sush: allow in from 1.1.1.1 port 53" -j ACCEPT
+-A CMT -m comment --comment "sush: deny out to 10.0.0.0/8 port 80,443" -j ACCEPT
+-A CMT -m comment --comment "has\"dq" -j ACCEPT
+-A CMT -m comment --comment "has\'sq" -j ACCEPT
+-A CMT -m comment --comment "semi;colon" -j ACCEPT
+-A CMT -m comment --comment "back\\slash" -j ACCEPT
+-A CMT -m comment --comment "" -j ACCEPT
+-A CMT -m comment --comment xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx -j ACCEPT
+-A CMT -m comment --comment yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy -j ACCEPT
