@@ -1,0 +1,7 @@
+.remember/
+.claude/
+.agents/
+.superpowers/
+.env
+bin/
+dist/
