@@ -19,6 +19,8 @@
 # The same checks against the last command without running it again:
 #   capture <cmd...>, then last_exit, last_contains, last_not_contains,
 #   last_stderr_contains, last_match, last_eq, last_order.
+#   last_same <label> <text>               stdout equals <text> (an earlier
+#                                          LAST_OUT) byte for byte
 
 IT_PASSED=0
 IT_FAILED=0
@@ -176,6 +178,20 @@ last_order() {
 	fi
 }
 
+# last_same compares stdout with text kept from an earlier capture, without
+# the trimming last_eq does, so any change at all fails. <label> says where
+# the text came from ("before the change").
+last_same() {
+	local desc="$LAST_CMD prints the same as $1"
+	if [ "$LAST_OUT" = "$2" ]; then
+		_it_ok "$desc"
+	else
+		_it_fail "$desc"
+		printf '  expected:\n'
+		_it_indent "$2"
+	fi
+}
+
 expect_exit() {
 	local code=$1
 	shift
@@ -253,6 +269,28 @@ start_firewalld() {
 	fail_note "firewalld did not reach state running within 30s (last: ${state:-none})" \
 		"firewalld log:" "$(tail -n 40 /tmp/firewalld.log 2>/dev/null)"
 	return 1
+}
+
+# load_f2b_table adds the table fail2ban's nftables action creates, as in
+# internal/firewall/testdata/nft/arch-f2b.txt and debian-f2b.txt (copied with
+# their "# handle N" comments, which nft -f takes as comments): a set of
+# banned addresses and a chain at priority filter - 1 that rejects them on
+# port 22 and accepts everything else. Records one ok/FAIL.
+load_f2b_table() {
+	cat >/tmp/f2b-table.nft <<'EOF'
+table inet f2b-table { # handle 2
+	set addr-set-sshd { # handle 1
+		type ipv4_addr
+		elements = { 198.51.100.66 }
+	}
+
+	chain f2b-chain { # handle 2
+		type filter hook input priority filter - 1; policy accept;
+		tcp dport 22 ip saddr @addr-set-sshd reject with icmp port-unreachable # handle 3
+	}
+}
+EOF
+	expect_exit 0 nft -f /tmp/f2b-table.nft
 }
 
 # finish prints the tally and exits 1 when any assertion failed.

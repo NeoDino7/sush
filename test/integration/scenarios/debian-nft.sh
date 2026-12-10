@@ -35,8 +35,14 @@ expect_not_contains 'table inet sush' nft list ruleset
 expect_exit 0 nft -f /etc/nftables.conf
 expect_contains 'table inet sush' nft list ruleset
 
-step "a hand-made iptables DROP does not move sush off nft"
+step "a hand-made iptables ban is a blocklist, not a second firewall"
 expect_exit 0 iptables -A INPUT -s 198.51.100.9 -j DROP
+capture firewall status
+last_contains 'backend: nft'
+last_not_contains 'iptables-nft'
+
+step "a hand-made iptables catch-all DROP does not move sush off nft, but is named"
+expect_exit 0 iptables -A INPUT -j DROP
 capture firewall status
 last_contains 'backend: nft'
 last_match 'warning:.*iptables-nft'

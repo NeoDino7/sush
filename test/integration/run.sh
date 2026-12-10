@@ -4,7 +4,9 @@
 # Usage: test/integration/run.sh [scenario...]
 #
 # Scenarios: debian-nft debian-ufw debian-iptables arch-nft alma-firewalld
-# ssh-guard functional functional-arch. No arguments runs all of them.
+# ssh-guard sudo-guard fail2ban-nft fail2ban-nft-debian temp-not-saved
+# temp-not-saved-iptables shell-dry-run functional functional-arch. No
+# arguments runs all of them.
 #
 # Builds bin/sush (CGO_ENABLED=0) when it is missing or older than the Go
 # sources, builds the images the chosen scenarios need as sush-it-<image>, and
@@ -23,7 +25,9 @@ set -u
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 IT="$ROOT/test/integration"
-ALL=(debian-nft debian-ufw debian-iptables arch-nft alma-firewalld ssh-guard functional functional-arch)
+ALL=(debian-nft debian-ufw debian-iptables arch-nft alma-firewalld ssh-guard sudo-guard
+	fail2ban-nft fail2ban-nft-debian temp-not-saved temp-not-saved-iptables shell-dry-run
+	functional functional-arch)
 NET=sush-it-net
 RUN_LABEL="sush-it.run=$$"
 SCENARIO_TIMEOUT=300
@@ -80,8 +84,9 @@ trap 'echo; echo "interrupted"; exit 130' INT TERM
 
 image_for() {
 	case $1 in
-	ssh-guard | functional) echo debian-nft ;;
-	functional-arch) echo arch-nft ;;
+	ssh-guard | sudo-guard | fail2ban-nft-debian | temp-not-saved | shell-dry-run | functional) echo debian-nft ;;
+	fail2ban-nft | functional-arch) echo arch-nft ;;
+	temp-not-saved-iptables) echo debian-iptables ;;
 	*) echo "$1" ;;
 	esac
 }
@@ -156,10 +161,14 @@ build_image() {
 
 # shellcheck disable=SC2329 # invoked through indented
 run_scenario() {
-	local s=$1 name rc
+	local s=$1 name rc caps=(--cap-add NET_ADMIN --cap-add NET_RAW)
 	name="sush-it-$s-$$"
+	# sudo-guard: sush finds SSH_CONNECTION in the environ of sudo, which runs
+	# with the user's real uid. Root on a host may read it; root in a container
+	# needs SYS_PTRACE for that.
+	[ "$s" = sudo-guard ] && caps+=(--cap-add SYS_PTRACE)
 	timeout "$SCENARIO_TIMEOUT" docker run --rm --init --name "$name" --label "$RUN_LABEL" \
-		--cap-add NET_ADMIN --cap-add NET_RAW \
+		"${caps[@]}" \
 		-v "$SUSH_BIN:/usr/local/bin/sush:ro" \
 		-v "$IT:/it:ro" \
 		"sush-it-$(image_for "$s")" "/it/scenarios/$s.sh"
