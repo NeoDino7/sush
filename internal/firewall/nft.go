@@ -1,7 +1,6 @@
 package firewall
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -344,8 +343,72 @@ func (n *Nft) SetDefault(pol Policy, d Direction, temp bool) (Plan, error) {
 	return p, nil
 }
 
-// Persist is replaced in Task 6.
-func (n *Nft) Persist() (Plan, error) { return Plan{}, errors.New("not implemented") }
+const (
+	nftSnapshot = "/etc/sush/sush.nft"
+	nftInclude  = `include "/etc/sush/sush.nft"`
+)
+
+// nftConfPath is the file the distro's nftables service loads at boot.
+func nftConfPath(f detect.Family) (string, bool) {
+	switch f {
+	case detect.Arch, detect.Debian:
+		return "/etc/nftables.conf", true
+	case detect.RHEL:
+		return "/etc/sysconfig/nftables.conf", true
+	}
+	return "", false
+}
+
+// Persist snapshots every table sush touched into /etc/sush/sush.nft and
+// makes sure the distro's nftables config includes it once (no backup: the
+// only change to that file is one appended include line).
+func (n *Nft) Persist() (Plan, error) {
+	conf, ok := nftConfPath(n.distro)
+	if !ok {
+		return Plan{Warnings: []string{"unknown distro: rules are active now but will not survive a reboot"}}, nil
+	}
+	rs, err := n.ruleset()
+	if err != nil {
+		return Plan{}, err
+	}
+	var tables []string
+	seen := map[string]bool{}
+	for _, c := range rs.Chains {
+		key := c.Family + " " + c.Table
+		if seen[key] || rs.IptablesManaged(c.Family, c.Table) {
+			continue
+		}
+		if key == "inet sush" || c.Name == "sush_in" || c.Name == "sush_out" {
+			seen[key] = true
+			tables = append(tables, key)
+		}
+	}
+	var snap strings.Builder
+	snap.WriteString("#!/usr/sbin/nft -f\n# Managed by sush. Regenerated after every change made with firewall.\n")
+	for _, t := range tables {
+		out, err := n.r.Query(runner.Cmd{Argv: append([]string{"nft", "-s", "list", "table"}, strings.Fields(t)...)})
+		if err != nil {
+			return Plan{}, fmt.Errorf("snapshot table %s: %v", t, err)
+		}
+		fmt.Fprintf(&snap, "table %s\ndelete table %s\n%s", t, t, out)
+	}
+	p := Plan{Cmds: []runner.Cmd{
+		{Argv: []string{"mkdir", "-p", "/etc/sush"}},
+		{Argv: []string{"tee", nftSnapshot}, Stdin: snap.String()},
+	}}
+	// A missing config file reads as empty: tee -a creates it.
+	cur, _ := n.r.Query(runner.Cmd{Argv: []string{"cat", conf}})
+	if !strings.Contains(cur, nftInclude) {
+		p.Cmds = append(p.Cmds, runner.Cmd{Argv: []string{"tee", "-a", conf}, Stdin: "\n# added by sush\n" + nftInclude + "\n"})
+	}
+	if n.hasSystemctl {
+		state, _ := n.r.Query(runner.Cmd{Argv: []string{"systemctl", "is-enabled", "nftables"}})
+		if strings.TrimSpace(state) != "enabled" {
+			p.Cmds = append(p.Cmds, runner.Cmd{Argv: []string{"systemctl", "enable", "nftables"}, Optional: true})
+		}
+	}
+	return p, nil
+}
 
 func (n *Nft) List() (string, error) {
 	return n.r.Query(runner.Cmd{Argv: []string{"nft", "list", "ruleset"}})

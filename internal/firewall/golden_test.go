@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -60,3 +61,5 @@ func fakeWith(responses map[string]string) *runner.Fake {
 	}
 	return f
 }
+
+var errNoFile = errors.New("cat: No such file or directory")
