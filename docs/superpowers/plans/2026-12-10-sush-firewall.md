@@ -19,7 +19,7 @@
 - No em dashes anywhere: code, user-facing output, comments, docs.
 - Names: nft own table `inet sush`, base chains `input`/`output` at `priority 10`, regular chains `sush_in`/`sush_out`; iptables chains `SUSH-INPUT`/`SUSH-OUTPUT`; firewalld sush priority range `1000..32000`, outbound policy `sush-out`.
 - Tags: sush rules carry comment `sush: <canonical rule>`; baseline rules carry comment `sush-base`.
-- Paths: config `/etc/sush/config` (env `SUSH_CONFIG` overrides, for tests); nft snapshot `/etc/sush/sush.nft`; config backups `<file>.sush.bak` (created once, `cp -n`).
+- Paths: config `/etc/sush/config` (env `SUSH_CONFIG` overrides, for tests); nft snapshot `/etc/sush/sush.nft`. No backup files (user decision: a one-line `include` append needs no `.bak`).
 - Exit codes: 0 success, 1 runtime error or refusal, 2 usage error.
 - Each task ends with `go vet ./... && go test ./...` green, then commit and `git push origin main` (origin already set, SSH key configured in repo config).
 
@@ -152,18 +152,19 @@ Grammar: keywords in any order, each at most once: `in|input|incoming`, `out|out
 - Produces:
   - `type Family string` with consts `Arch = "arch"`, `Debian = "debian"`, `RHEL = "rhel"`, `Unknown = "unknown"`
   - `type Distro struct { ID, Name string; Family Family }`; `func ParseOSRelease(content string) Distro`: check `ID` then each `ID_LIKE` token: `arch|archlinux` gives Arch, `debian|ubuntu` gives Debian, `rhel|fedora|centos` gives RHEL; `Name` from `PRETTY_NAME`
-  - `type Facts struct { Distro Distro; Bins map[string]bool; UFWActive, Firewalld bool; FirewalldVersion, NftJSON string; IptDrops, Problems []string }`
+  - `type Facts struct { Distro Distro; Bins map[string]bool; UFWActive, Firewalld bool; FirewalldVersion, NftJSON string; IptDrops, IptSush, Problems []string }`
   - `var Probed = []string{"ufw","firewall-cmd","nft","iptables","ip6tables","iptables-legacy","ip6tables-legacy","iptables-nft","ip6tables-nft","netfilter-persistent","systemctl"}`
   - `func Gather(r runner.Runner, look func(string) bool, osRelease string) Facts`
   - `func IptablesDrops(save, chain string) bool`: true when `-P <chain> DROP` or any `-A <chain> ... -j DROP|REJECT`
 
-Gather probes (each only when the binary exists; a failed Query appends `"<argv joined>: <err>"` to Problems): `ufw status` (active when it contains `Status: active`); `firewall-cmd --state` (running when trimmed output is `running`) and `firewall-cmd --version`; `nft -j list ruleset` into NftJSON; for iptables, use the suffixed variants (`iptables-legacy`, `iptables-nft` and their ip6 twins) that exist, plain `iptables`/`ip6tables` only when no suffixed one exists. Run `<bin> -S` and append bin to IptDrops when `IptablesDrops(out,"INPUT") || IptablesDrops(out,"OUTPUT")`.
+Gather probes (each only when the binary exists; a failed Query appends `"<argv joined>: <err>"` to Problems): `ufw status` (active when it contains `Status: active`); `firewall-cmd --state` (running when trimmed output is `running`) and `firewall-cmd --version`; `nft -j list ruleset` into NftJSON; for iptables, use the suffixed variants (`iptables-legacy`, `iptables-nft` and their ip6 twins) that exist, plain `iptables`/`ip6tables` only when no suffixed one exists. Run `<bin> -S` and append bin to IptDrops when `IptablesDrops(out,"INPUT") || IptablesDrops(out,"OUTPUT")`, and to IptSush when the output has a `-N SUSH-INPUT` or `-N SUSH-OUTPUT` line.
 
 - [ ] **Step 1: Capture real fixtures:** `for img in archlinux debian:trixie ubuntu:24.04 redhat/ubi9 rockylinux:9 almalinux:9 fedora:41; do docker run --rm $img cat /etc/os-release > ...; done` (file names as listed above).
 - [ ] **Step 2: Write failing tests**
   - `TestParseOSRelease`: each fixture gives its expected Family (ubuntu gives Debian, rocky/alma/fedora give RHEL); inline `ID=gentoo` gives Unknown.
   - `TestIptablesDrops`: `"-P INPUT ACCEPT\n-A INPUT -j REJECT --reject-with icmp-host-prohibited"` gives true; `"-P INPUT DROP"` gives true; `"-P INPUT ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT"` gives false; `"-A OUTPUT -j DROP"` with chain INPUT gives false.
-  - `TestGather`: look true for `ufw, nft, iptables-nft, ip6tables-nft`; Fake responses `ufw status` gives `"Status: active\n"`, `nft -j list ruleset` gives `{"nftables":[]}`, both `-S` give `"-P INPUT ACCEPT\n"`. Assert UFWActive, !Firewalld, NftJSON set, IptDrops empty, Problems empty, and that no plain `iptables -S` was queried.
+  - `TestGather`: look true for `ufw, nft, iptables-nft, ip6tables-nft`; Fake responses `ufw status` gives `"Status: active\n"`, `nft -j list ruleset` gives `{"nftables":[]}`, both `-S` give `"-P INPUT ACCEPT\n"`. Assert UFWActive, !Firewalld, NftJSON set, IptDrops empty, IptSush empty, Problems empty, and that no plain `iptables -S` was queried.
+  - `TestGatherIptSush`: `iptables-nft -S` gives `"-P INPUT ACCEPT\n-N SUSH-INPUT\n-A INPUT -j SUSH-INPUT\n"`, so IptSush is `[iptables-nft]`.
   - `TestGatherRecordsProblems`: `ufw status` returns error `sudo: a password is required`; Problems contains `ufw status: sudo: a password is required`, UFWActive false.
 - [ ] **Step 3: Run `go test ./internal/detect/`**, expect FAIL.
 - [ ] **Step 4: Implement per Interfaces.**
@@ -234,7 +235,7 @@ Gather probes (each only when the binary exists; a failed Query appends `"<argv 
   - `func NewNft(r runner.Runner, distro detect.Family, hasSystemctl bool) *Nft`
 
 Behavior (each method Queries `nft -j list ruleset` fresh):
-- Location per hook (`input` for In, `output` for Out): count foreign base chains that Drop. More than one gives error `N rulesets drop traffic on the <hook> hook: <family table chain, ...>; pick one with --backend`. Exactly one gives host mode in that chain's table. Zero gives own table `inet sush`.
+- Location per hook (`input` for In, `output` for Out): a table that already holds the sush chain (`sush_in`/`sush_out`) is used as is. Otherwise count foreign base chains that Drop. More than one gives error `N rulesets drop traffic on the <hook> hook: <family table chain, ...>; pick one with --backend`. Exactly one gives host mode in that chain's table. Zero gives own table `inet sush`.
 - Missing pieces are emitted first in one `nft -f -` script, then the rule. Own mode setup for In (Out mirrors with `sush_out`, `oif lo`, base chain `output`):
   ```
   add table inet sush
@@ -284,14 +285,14 @@ Behavior (each method Queries `nft -j list ruleset` fresh):
 Persist: tables to snapshot = `inet sush` if present plus every table holding a `sush_in`/`sush_out` chain. For each, Query `nft -s list table <f> <t>`. Plan.Cmds, in order:
 1. `mkdir -p /etc/sush`
 2. `tee /etc/sush/sush.nft` with Stdin: `#!/usr/sbin/nft -f\n# Managed by sush. Regenerated after every change made with firewall.\n` then per table `table <f> <t>\ndelete table <f> <t>\n<listing>`
-3. Query `cat <conf>`. If it lacks `include "/etc/sush/sush.nft"`: when cat succeeded, `cp -n <conf> <conf>.sush.bak`; then `tee -a <conf>` with Stdin `\n# added by sush\ninclude "/etc/sush/sush.nft"\n`
+3. Query `cat <conf>`. If it lacks `include "/etc/sush/sush.nft"`: `tee -a <conf>` with Stdin `\n# added by sush\ninclude "/etc/sush/sush.nft"\n`
 4. `systemctl enable nftables` with `Optional: true`, only when hasSystemctl
 
 Unknown distro: empty Plan plus warning `unknown distro: rules are active now but will not survive a reboot`.
 
 - [ ] **Step 1: Write failing tests**
-  - `TestNftPersistDebian`: Fake with sush-own ruleset, `nft -s list table inet sush` gives `"table inet sush {\n}\n"`, `cat /etc/nftables.conf` gives `"#!/usr/sbin/nft -f\nflush ruleset\n"`. Cmd argv in order: `mkdir -p /etc/sush`; `tee /etc/sush/sush.nft` (Stdin starts with `#!/usr/sbin/nft -f` and contains `delete table inet sush`); `cp -n /etc/nftables.conf /etc/nftables.conf.sush.bak`; `tee -a /etc/nftables.conf` (Stdin contains `include "/etc/sush/sush.nft"`); `systemctl enable nftables` with Optional true.
-  - `TestNftPersistIncludeIdempotent`: cat already contains the include line, so there's no `cp` and no `tee -a`.
+  - `TestNftPersistDebian`: Fake with sush-own ruleset, `nft -s list table inet sush` gives `"table inet sush {\n}\n"`, `cat /etc/nftables.conf` gives `"#!/usr/sbin/nft -f\nflush ruleset\n"`. Cmd argv in order: `mkdir -p /etc/sush`; `tee /etc/sush/sush.nft` (Stdin starts with `#!/usr/sbin/nft -f` and contains `delete table inet sush`); `tee -a /etc/nftables.conf` (Stdin contains `include "/etc/sush/sush.nft"`); `systemctl enable nftables` with Optional true.
+  - `TestNftPersistIncludeIdempotent`: cat already contains the include line, so there's no `tee -a`.
   - `TestNftPersistRHELPath`: RHEL distro queries `cat /etc/sysconfig/nftables.conf`.
   - `TestNftPersistHostTable`: arch-stock plus a sush_in chain snapshots `inet filter` (Stdin contains `delete table inet filter`).
 - [ ] **Step 2: Run `go test ./internal/firewall/ -run NftPersist`**, expect FAIL.
@@ -431,17 +432,18 @@ Behavior:
 Auto order (spec "Auto order refinement"):
 1. ufw active and firewalld running: error `ufw and firewalld are both active; pick one with --backend`.
 2. ufw active: `ufw`, why `ufw is active`. 3. firewalld running: `firewalld`, why `firewalld is running`.
-4. Droppers = distinct iptables variant families in `IptDrops` (`iptables-legacy` and `ip6tables-legacy` count as one, `-nft` likewise, plain likewise) plus distinct tables among `ForeignBaseChains("input"|"output")` that Drop. More than one gives error `N rulesets drop traffic: <names>; pick one with --backend`.
-5. An iptables dropper gives `iptables`, why `existing iptables ruleset (<variant>) drops traffic`.
-6. `nft` binary gives `nft`, why `nftables available, no firewall manager active`.
-7. Any iptables binary gives `iptables`, why `only iptables available`.
-8. Otherwise error `no firewall tool found (need nft, iptables, ufw or firewalld)`.
+4. Sticky: nft ruleset has table `inet sush` or any `sush_in`/`sush_out` chain gives `nft`, why `sush rules already live in nftables`; else a non-empty IptSush gives `iptables`, why `sush rules already live in iptables (<variant>)`. Every dropper (as in 5) outside the sticky backend adds warning `other rulesets also drop traffic: <names>. Their drops apply no matter what sush allows`. Neither switches nor refuses.
+5. Droppers = distinct iptables variant families in `IptDrops` (`iptables-legacy` and `ip6tables-legacy` count as one, `-nft` likewise, plain likewise) plus distinct tables among `ForeignBaseChains("input"|"output")` that Drop. More than one gives error `N rulesets drop traffic: <names>; pick one with --backend`.
+6. An iptables dropper gives `iptables`, why `existing iptables ruleset (<variant>) drops traffic`.
+7. `nft` binary gives `nft`, why `nftables available, no firewall manager active`.
+8. Any iptables binary gives `iptables`, why `only iptables available`.
+9. Otherwise error `no firewall tool found (need nft, iptables, ufw or firewalld)`.
 
-Forced mode (a backend name): the binary must exist (firewalld must also be running), else an error. Forced `nft`/`iptables` while ufw is active or firewalld is running adds warning `<manager> is active; rules added through <name> may be overridden by it`. `ask` calls the callback with Candidates and the Auto choice (Auto error means there's no default) and validates the answer is a candidate. NewBackend for iptables: variants from IptDrops if any, else plain `iptables`/`ip6tables` if present, else `-nft`, else `-legacy`.
+Forced mode (a backend name): the binary must exist (firewalld must also be running), else an error. Forced `nft`/`iptables` while ufw is active or firewalld is running adds warning `<manager> is active; rules added through <name> may be overridden by it`. `ask` calls the callback with Candidates and the Auto choice (Auto error means there's no default) and validates the answer is a candidate. NewBackend for iptables: variants from IptSush if any, else IptDrops, else plain `iptables`/`ip6tables` if present, else `-nft`, else `-legacy`.
 
 - [ ] **Step 1: Write failing tests**
   - `TestConfigLoad`: missing gives auto; `"backend = ask\n# c\n"` gives ask; `"backend=nft"` gives nft; `"backend = pf"` gives an error containing `auto, ask, ufw, firewalld, nft, iptables`; `"color = red"` gives warning `unknown key "color"`.
-  - `TestAuto` table: ufw active gives ufw; firewalld gives firewalld; both give an error containing `both active`; IptDrops `[iptables-legacy]` with debian-stock gives iptables and why containing `iptables-legacy`; arch-stock with no drops gives nft; IptDrops `[iptables-legacy]` with arch-stock gives an error containing `2 rulesets`; IptDrops `[iptables-nft, ip6tables-nft]` with debian-stock gives iptables (one family, not 2); only `iptables` bin gives iptables; nothing gives an error containing `no firewall tool`.
+  - `TestAuto` table: ufw active gives ufw; firewalld gives firewalld; both give an error containing `both active`; IptDrops `[iptables-legacy]` with debian-stock gives iptables and why containing `iptables-legacy`; arch-stock with no drops gives nft; IptDrops `[iptables-legacy]` with arch-stock gives an error containing `2 rulesets`; IptDrops `[iptables-nft, ip6tables-nft]` with debian-stock gives iptables (one family, not 2); only `iptables` bin gives iptables; nothing gives an error containing `no firewall tool`; sush-own with IptDrops `[iptables-nft]` gives nft with a warning containing `iptables-nft`; IptSush `[iptables-legacy]` with arch-stock gives iptables (no error) with a warning containing `inet filter`.
   - `TestChooseForcedWarns`: mode nft with ufw active gives a warning containing `ufw is active`.
   - `TestChooseForcedMissing`: mode firewalld without firewall-cmd gives an error.
   - `TestChooseAsk`: callback sees candidates including `nft`, default Name `nft`; returns `iptables`, giving Choice `iptables`; returning `pf` gives an error.
@@ -577,9 +579,9 @@ Line: trim; empty or `#...` does nothing; a leading `sush` word is dropped; buil
 Images: debian:trixie + `nftables netcat-openbsd` (+ `ufw` / `iptables iptables-persistent` preseeded noninteractive); archlinux + `nftables openbsd-netcat`; almalinux:9 + `firewalld dbus-daemon nmap-ncat`.
 
 Scenario assertions:
-- debian-nft: `firewall status` shows `backend: nft`; `firewall default deny in` gives `nft list ruleset` containing `policy drop`; `firewall allow in from 1.1.1.1 port 53` gives the ruleset containing `ip saddr 1.1.1.1` and `sush: allow in from 1.1.1.1 port 53`; a repeat prints `already present`; `grep -c 'include "/etc/sush/sush.nft"' /etc/nftables.conf` is 1 after three changes; `nft flush ruleset && nft -f /etc/nftables.conf` restores `table inet sush`; `firewall delete allow in from 1.1.1.1 port 53` removes it.
+- debian-nft: `firewall status` shows `backend: nft`; `firewall default deny in` gives `nft list ruleset` containing `policy drop`; `firewall allow in from 1.1.1.1 port 53` gives the ruleset containing `ip saddr 1.1.1.1` and `sush: allow in from 1.1.1.1 port 53`; a repeat prints `already present`; `grep -c 'include "/etc/sush/sush.nft"' /etc/nftables.conf` is 1 after three changes; `nft flush ruleset && nft -f /etc/nftables.conf` restores `table inet sush`; `iptables -A INPUT -s 198.51.100.9 -j DROP` then `firewall status` still shows `backend: nft` and a warning containing `iptables-nft`; `firewall delete allow in from 1.1.1.1 port 53` removes it.
 - debian-ufw: `ufw --force enable && ufw allow 80` first; status shows `backend: ufw`; adding the 1.1.1.1 rule shows it in `ufw status`; `firewall deny in from 5.5.5.5 port 80` stderr contains `never matches`; delete removes it; `firewall --temp allow in port 9` exits 1 with `runtime-only`.
-- debian-iptables: `iptables -A INPUT -p tcp --dport 22 -j ACCEPT; iptables -A INPUT -j REJECT`; status shows `backend: iptables`; `firewall allow in port 80` gives `iptables -S INPUT` listing `-j SUSH-INPUT` before `-j REJECT`; `/etc/iptables/rules.v4` contains `SUSH-INPUT`; then `nft add table inet other; nft add chain inet other input '{ type filter hook input priority 0; policy drop; }'` makes `firewall allow in port 81` exit 1 with `2 rulesets`.
+- debian-iptables: `iptables -A INPUT -p tcp --dport 22 -j ACCEPT; iptables -A INPUT -j REJECT`; `nft add table inet other; nft add chain inet other input '{ type filter hook input priority 0; policy drop; }'` makes `firewall allow in port 80` exit 1 with `2 rulesets`; `nft delete table inet other`; status shows `backend: iptables`; `firewall allow in port 80` gives `iptables -S INPUT` listing `-j SUSH-INPUT` before `-j REJECT`; `/etc/iptables/rules.v4` contains `SUSH-INPUT`; re-adding `inet other` makes `firewall allow in port 81` exit 0 with a warning containing `inet other` (sticky).
 - arch-nft: `nft -f /etc/nftables.conf`; `firewall allow in port 80`; in `nft -a list chain inet filter input` the `jump sush_in` line comes before the line containing `reject`.
 - alma-firewalld: start `dbus-daemon --system --fork` and `firewalld --nofork --nopid &`, wait up to 30s for `firewall-cmd --state`; status shows `backend: firewalld`; two adds give `--list-rich-rules` containing `priority="1000"` and `priority="1001"`, also present in `--permanent --list-rich-rules`; `firewall allow out to 9.9.9.9 port 53` gives `--get-policies` containing `sush-out`; delete removes from both lists.
 - ssh-guard (debian-nft image): `export SSH_CONNECTION="203.0.113.7 50000 172.17.0.2 22"`; `firewall default deny in </dev/null` exits 1 with `--yes`; `firewall --yes default deny in` leaves the ruleset containing `ip saddr 203.0.113.7 tcp dport 22 accept` and `policy drop`.
