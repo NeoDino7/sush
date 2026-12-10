@@ -141,6 +141,7 @@ func runFirewall(args []string, o firewall.Options, stdin io.Reader, stdout, std
 		Getenv: sessionGetenv(os.Getenv, func(k string) string {
 			return detect.ParentEnv("/proc", os.Getpid(), k)
 		}),
+		UnderSSH:    func() bool { return detect.SSHAncestor("/proc", os.Getpid()) },
 		In:          stdin,
 		Out:         stdout,
 		Err:         stderr,

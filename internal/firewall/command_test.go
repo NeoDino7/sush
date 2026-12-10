@@ -328,3 +328,47 @@ func (f *fakeBackend) Promote(r Rule) (Plan, error) {
 	f.calls = append(f.calls, "promote "+r.String())
 	return Plan{}, nil
 }
+
+// An SSH session whose SSH_CONNECTION sush cannot see (sudo dropped it and
+// the parent processes cannot be read): the guard cannot tell whether the
+// change locks the session out, so it treats it as unknown instead of
+// silently letting it through.
+func TestRunGuardHiddenSSHSession(t *testing.T) {
+	hidden := func(h *harness) *harness {
+		h.env.UnderSSH = func() bool { return true }
+		return h
+	}
+	h := hidden(newHarness(t, &fakeBackend{}, nil))
+	if code := h.do(Options{}, "default deny in"); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(h.err.String(), "cannot read SSH_CONNECTION") || !strings.Contains(h.err.String(), "--yes") {
+		t.Fatalf("err %q", h.err.String())
+	}
+	if len(h.fb.calls) != 0 {
+		t.Fatalf("calls %q", h.fb.calls)
+	}
+
+	h = hidden(newHarness(t, &fakeBackend{sush: rules(t, "allow in port 22 proto tcp")}, nil))
+	if code := h.do(Options{}, "delete allow in port 22 proto tcp"); code != 1 {
+		t.Fatalf("delete: exit %d", code)
+	}
+
+	h = hidden(newHarness(t, &fakeBackend{}, nil))
+	if code := h.do(Options{Yes: true}, "default deny in"); code != 0 || !strings.Contains(h.err.String(), "cannot read SSH_CONNECTION") {
+		t.Fatalf("--yes: exit %d err %q", code, h.err.String())
+	}
+
+	// Not a risky change: no warning.
+	h = hidden(newHarness(t, &fakeBackend{}, nil))
+	h.do(Options{}, "allow in port 80")
+	if strings.Contains(h.err.String(), "SSH_CONNECTION") {
+		t.Fatalf("allow: %q", h.err.String())
+	}
+	// The variable is visible: the normal guard runs, no such warning.
+	h = hidden(newHarness(t, guardBackend(t), map[string]string{"SSH_CONNECTION": sshConn}))
+	h.do(Options{}, "default deny in")
+	if strings.Contains(h.err.String(), "cannot read SSH_CONNECTION") {
+		t.Fatalf("visible: %q", h.err.String())
+	}
+}

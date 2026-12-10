@@ -189,6 +189,9 @@ without `--yes`, sush refuses the change.
 
 The guard also works through `sudo` and `su`, which drop
 `$SSH_CONNECTION`: sush then reads it from the processes that started it.
+Where those cannot be read (root without CAP_SYS_PTRACE, as in some
+containers) but sush runs under an sshd session, it says so and asks
+before any change that could cut the session, or needs `--yes`.
 A permanent change is checked twice, as the firewall is now and as it will
 be after a reboot, when `--temp` rules are gone; a `--temp` copy of the
 session rule is then made permanent instead of being added again.

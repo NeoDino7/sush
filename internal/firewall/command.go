@@ -36,6 +36,9 @@ type Env struct {
 	Interactive bool
 	// NewBackend builds a backend by name; nil means the real NewBackend.
 	NewBackend func(name string) (Backend, error)
+	// UnderSSH reports whether an sshd process started this one, for when
+	// SSH_CONNECTION is out of reach; nil means it cannot tell.
+	UnderSSH func() bool
 }
 
 // Usage is the firewall command reference.
@@ -64,6 +67,8 @@ type cmd struct {
 	b   Backend
 	ses Session
 	ssh bool
+	// hidden: an SSH session without a readable SSH_CONNECTION.
+	hidden bool
 }
 
 func (c *cmd) say(format string, a ...any) { fmt.Fprintf(c.e.Out, format+"\n", a...) }
@@ -197,6 +202,7 @@ func (c *cmd) setup() bool {
 		c.warn("%s", w)
 	}
 	c.ses, c.ssh = SessionFromEnv(c.e.Getenv)
+	c.hidden = !c.ssh && c.e.UnderSSH != nil && c.e.UnderSSH()
 	return true
 }
 
@@ -338,6 +344,9 @@ func (c *cmd) states(sush []Rule) [][]Rule {
 // the full rule list once the change is made from a sush rule set, def is
 // the default policy then, and removed the rule being deleted (if any).
 func (c *cmd) guard(sush []Rule, after func([]Rule) []Rule, def Policy, defKnown bool, removed *Rule) guardResult {
+	if c.hidden {
+		return c.guardHidden()
+	}
 	if !c.ssh {
 		return proceed
 	}
@@ -493,7 +502,7 @@ func (c *cmd) del(r Rule) int {
 	if !has(sush, r) {
 		return c.fail(1, "no sush rule %q (see firewall list)", r.String())
 	}
-	if r.Action == Allow && r.Dir == In && c.ssh {
+	if r.Action == Allow && r.Dir == In && (c.ssh || c.hidden) {
 		def, known := c.policy(In)
 		after := func(s []Rule) []Rule { return append(append([]Rule{}, foreign...), without1(s, r)...) }
 		if !c.runGuard(c.guard(sush, after, def, known, &r), sush) {
@@ -514,7 +523,7 @@ func (c *cmd) setDefault(pol Policy, d Direction) int {
 	if !c.setup() {
 		return 1
 	}
-	if pol == PolicyDeny && d == In && c.ssh {
+	if pol == PolicyDeny && d == In && (c.ssh || c.hidden) {
 		sush, foreign, err := c.b.Rules()
 		if err != nil {
 			return c.fail(1, "%v", err)
@@ -601,4 +610,24 @@ func (c *cmd) status() int {
 		c.warn("%s", p)
 	}
 	return 0
+}
+
+// guardHidden handles an SSH session whose client sush cannot see: the
+// outcome is unknown, so it asks (or needs --yes) like any unknown verdict,
+// but has no narrow rule to offer.
+func (c *cmd) guardHidden() guardResult {
+	c.warn("this looks like an SSH session, but sush cannot read SSH_CONNECTION (sudo dropped it and the processes above cannot be read), so it cannot tell whether this change locks you out; keep it with: sudo --preserve-env=SSH_CONNECTION")
+	switch {
+	case c.o.Yes || c.o.DryRun:
+		return proceed
+	case !c.e.Interactive:
+		fmt.Fprintln(c.e.Err, "refusing without a terminal; re-run with --yes to continue anyway")
+		return stop
+	}
+	ans, _ := c.prompt("Continue anyway? [y/N] ")
+	if a := strings.ToLower(ans); a == "y" || a == "yes" {
+		return proceed
+	}
+	fmt.Fprintln(c.e.Err, "aborted")
+	return stop
 }

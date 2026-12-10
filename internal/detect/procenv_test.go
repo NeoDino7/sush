@@ -64,3 +64,38 @@ func TestParentEnvStopsOnLoopsAndMissingProcs(t *testing.T) {
 		t.Fatalf("missing parent: got %q", got)
 	}
 }
+
+// When root cannot read the environment of the processes above it (no
+// CAP_SYS_PTRACE, e.g. sudo in a container running sshd), an sshd process
+// among the ancestors still shows that this is an SSH session. Process
+// names in /proc/<pid>/status are readable by anyone.
+func TestSSHAncestor(t *testing.T) {
+	root := t.TempDir()
+	proc := func(pid, ppid int, name string) {
+		dir := filepath.Join(root, strconv.Itoa(pid))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		status := "Name:\t" + name + "\nState:\tS (sleeping)\nPPid:\t" + strconv.Itoa(ppid) + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// OpenSSH 9.8+: sshd-session(100) -> bash(200) -> sudo(300) -> sush(400)
+	proc(100, 1, "sshd-session")
+	proc(200, 100, "bash")
+	proc(300, 200, "sudo")
+	proc(400, 300, "sush")
+	// older OpenSSH: sshd(50) -> bash(60)
+	proc(50, 1, "sshd")
+	proc(60, 50, "bash")
+	// cron(80) -> sush(90)
+	proc(80, 1, "cron")
+	proc(90, 80, "sush")
+	if !SSHAncestor(root, 400) || !SSHAncestor(root, 60) {
+		t.Fatal("sshd ancestor not found")
+	}
+	if SSHAncestor(root, 90) || SSHAncestor(root, 12345) {
+		t.Fatal("no sshd above cron or a missing process")
+	}
+}
